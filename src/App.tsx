@@ -744,6 +744,7 @@ function normalizeSavedState(data: FishingData, saved: PlayerState): PlayerState
     tickets: saved.tickets ?? 3,
     activityPoints: saved.activityPoints ?? 0,
     activityClaims: saved.activityClaims ?? [],
+    sessionEvidence: saved.sessionEvidence ?? [],
     activeSpot: Math.max(1, Math.min(10, saved.activeSpot || 1)),
     activeStrategy: STRATEGIES.includes(saved.activeStrategy) ? saved.activeStrategy : "跑刀",
     activeTackle,

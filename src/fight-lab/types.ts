@@ -1,6 +1,10 @@
 export type LabMode = "debug" | "game";
 export type FishBehavior = "cruise" | "pull" | "burst" | "recover";
 export type FightOutcome = "active" | "landed" | "line-broken" | "rod-broken" | "unhooked";
+export type FightRiskProfile = "foundation" | "w5-open" | "w5-cover";
+export type FightSpatialEvent = "steady" | "jump" | "cover-approach" | "friction" | "nearshore-turn" | "recover";
+export type FightPrimaryRisk = "steady" | "slack" | "high-load" | "jump-slack" | "cover-threat" | "structure-friction" | "nearshore-slack" | "recover-window";
+export type FightFailureCause = "jump-slack" | "structure-friction" | "nearshore-slack" | "over-tension" | "rod-overload";
 export type LinePreset = "low" | "medium" | "high";
 export type RodPower = "hard" | "medium" | "soft";
 export type RodAction = "fast" | "moderate" | "slow";
@@ -129,6 +133,31 @@ export interface FightLabState {
     relativeLoad: number;
     fatigueRate: number;
   };
+  spatial: {
+    profile: FightRiskProfile;
+    event: FightSpatialEvent;
+    eventElapsed: number;
+    jumpHeight: number;
+    structureX: number;
+    structureY: number;
+    structureRadius: number;
+    structureDistance: number;
+    structureContact: boolean;
+    structureContactSeconds: number;
+    structureEscapeProgress: number;
+    structureEscapeUntilMs: number;
+    structureEscapes: number;
+    frictionWear: number;
+    nearshoreTurnTriggered: boolean;
+    nearshoreTurnDirection: -1 | 1;
+    nearshoreResponseSeconds: number;
+    nearshoreSlackPeak: number;
+    primaryRisk: FightPrimaryRisk;
+    primaryLabel: string;
+    primaryAction: string;
+    secondaryTrend: string;
+    failureCause?: FightFailureCause;
+  };
   fight: {
     outcome: FightOutcome;
     overTensionSeconds: number;
@@ -142,6 +171,8 @@ export interface FightLabState {
     rodBreakGraceSeconds: number;
     slackGraceSeconds: number;
     landingHoldSeconds: number;
+    strikeQuality: "shallow" | "normal" | "firm";
+    strikeTimingMs: number;
   };
   performance: {
     fps: number;
@@ -182,6 +213,7 @@ export interface FightLabTextState {
     axialDamping: number;
   };
   reel: FightLabState["reel"];
+  spatial: FightLabState["spatial"];
   fight: FightLabState["fight"];
   performance: FightLabState["performance"];
 }

@@ -1,5 +1,5 @@
-import type { CaughtFish } from "../domain/types";
-import type { FightOutcome } from "../fight-lab/types";
+import type { CaughtFish, VenueRouteId } from "../domain/types";
+import type { FightFailureCause, FightOutcome, FightPrimaryRisk, FightRiskProfile } from "../fight-lab/types";
 
 const PENDING_KEY = "fg-adventure-pending-fight";
 const RESULT_KEY = "fg-adventure-fight-result";
@@ -7,12 +7,34 @@ const RESULT_KEY = "fg-adventure-fight-result";
 export interface PendingFightSession {
   fish: CaughtFish;
   venue: number;
+  venueName?: string;
   pointName: string;
+  routeId?: VenueRouteId;
+  routeLabel?: string;
+  ecologyRevision?: string;
+  ecologyPhase?: string;
+  tackleId?: string;
+  riskProfile?: FightRiskProfile;
+  strikeQuality?: "shallow" | "normal" | "firm";
+  strikeTimingMs?: number;
   createdAt: number;
+}
+
+export interface FightResultSummary {
+  elapsedSeconds: number;
+  primaryRisk: FightPrimaryRisk;
+  remainingFishStaminaPercent: number;
+  frictionWearPercent: number;
+  structureEscapes?: number;
+  nearshoreTurnTriggered?: boolean;
+  nearshoreResponseSeconds?: number;
+  nearshoreSlackPeakPercent?: number;
 }
 
 export interface AdventureFightResult extends PendingFightSession {
   outcome: FightOutcome;
+  primaryCause?: FightFailureCause;
+  summary?: FightResultSummary;
   resolvedAt: number;
 }
 
@@ -25,8 +47,13 @@ export function loadPendingFight(): PendingFightSession | null {
   return readSession<PendingFightSession>(PENDING_KEY);
 }
 
-export function saveFightResult(session: PendingFightSession, outcome: FightOutcome): void {
-  const result: AdventureFightResult = { ...session, outcome, resolvedAt: Date.now() };
+export function saveFightResult(
+  session: PendingFightSession,
+  outcome: FightOutcome,
+  primaryCause?: FightFailureCause,
+  summary?: FightResultSummary
+): void {
+  const result: AdventureFightResult = { ...session, outcome, primaryCause, summary, resolvedAt: Date.now() };
   window.sessionStorage.setItem(RESULT_KEY, JSON.stringify(result));
 }
 
