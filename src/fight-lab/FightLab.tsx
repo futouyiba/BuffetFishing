@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity, Bug, ChevronLeft, Maximize2, Pause, Play, RotateCcw } from "lucide-react";
+import { createFightLabState, serializeFightLabState, stepFightLab, type FightLabConfiguration } from "./createLabState";
+import { FightLabCanvas } from "./FightLabCanvas";
+import type { FightLabState } from "./types";
+import { loadPendingFight, saveFightResult, type PendingFightSession } from "../game-mode/fightSession";
+
+const FIXED_STEP_SECONDS = 1 / 120;
+
+export function FightLab() {
+  const pendingFightRef = useRef<PendingFightSession | null>(loadPendingFight());
+  const resultWrittenRef = useRef(false);
+  const stateRef = useRef<FightLabState>(createSessionFightState(pendingFightRef.current));
+  const renderRef = useRef<() => void>(() => undefined);
+  const frameRef = useRef<number | null>(null);
+  const previousTimeRef = useRef<number | null>(null);
+  const accumulatorRef = useRef(0);
+  const [snapshot, setSnapshot] = useState(() => serializeFightLabState(stateRef.current));
+
+  const publish = useCallback(() => {
+    renderRef.current();
+    setSnapshot(serializeFightLabState(stateRef.current));
+  }, []);
+
+  const advanceBy = useCallback(
+    (milliseconds: number) => {
+      const state = stateRef.current;
+      const stepCount = Math.max(1, Math.round(milliseconds / (FIXED_STEP_SECONDS * 1000)));
+      const startedAt = performance.now();
+      for (let step = 0; step < stepCount; step += 1) {
+        stepFightLab(state, FIXED_STEP_SECONDS);
+      }
+      state.performance.physicsMs = performance.now() - startedAt;
+      publish();
+    },
+    [publish]
+  );
+
+  const resetWithConfiguration = useCallback((configuration: Partial<FightLabConfiguration> = {}) => {
+    const current = stateRef.current;
+    stateRef.current = createSessionFightState(pendingFightRef.current, {
+      linePreset: configuration.linePreset ?? current.configuration.linePreset,
+      rodPower: configuration.rodPower ?? current.configuration.rodPower,
+      rodAction: configuration.rodAction ?? current.configuration.rodAction,
+      rodLoadPreset: configuration.rodLoadPreset ?? current.configuration.rodLoadPreset,
+      fullBendStability: configuration.fullBendStability ?? current.configuration.fullBendStability,
+      nodeCount: configuration.nodeCount ?? (current.line.nodeCount as FightLabConfiguration["nodeCount"])
+    });
+    accumulatorRef.current = 0;
+    previousTimeRef.current = null;
+    publish();
+  }, [publish]);
+
+  const reset = useCallback(() => resetWithConfiguration(), [resetWithConfiguration]);
+
+  useEffect(() => {
+    window.render_game_to_text = () => JSON.stringify(serializeFightLabState(stateRef.current));
+    window.advanceTime = (milliseconds: number) => {
+      stateRef.current.paused = true;
+      advanceBy(Math.max(0, milliseconds));
+    };
+    return () => {
+      delete window.render_game_to_text;
+      delete window.advanceTime;
+    };
+  }, [advanceBy]);
+
+  useEffect(() => {
+    function frame(now: number) {
+      const state = stateRef.current;
+      const previous = previousTimeRef.current ?? now;
+      const deltaSeconds = Math.min(0.05, (now - previous) / 1000);
+      previousTimeRef.current = now;
+
+      if (!state.paused) {
+        accumulatorRef.current += deltaSeconds;
+        const startedAt = performance.now();
+        while (accumulatorRef.current >= FIXED_STEP_SECONDS) {
+          stepFightLab(state, FIXED_STEP_SECONDS);
+          accumulatorRef.current -= FIXED_STEP_SECONDS;
+        }
+        state.performance.physicsMs = performance.now() - startedAt;
+        state.performance.fps = deltaSeconds > 0 ? 1 / deltaSeconds : 60;
+        renderRef.current();
+      }
+      frameRef.current = requestAnimationFrame(frame);
+    }
+    frameRef.current = requestAnimationFrame(frame);
+    return () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSnapshot(serializeFightLabState(stateRef.current)), 160);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const session = pendingFightRef.current;
+    if (!session || snapshot.fight.outcome === "active" || resultWrittenRef.current) return;
+    resultWrittenRef.current = true;
+    saveFightResult(session, snapshot.fight.outcome);
+  }, [snapshot.fight.outcome]);
+
+  useEffect(() => {
+    const pressed = new Set<string>();
+
+    const updateAxes = () => {
+      const controls = stateRef.current.controls;
+      controls.moveAxis = (pressed.has("d") || pressed.has("arrowright") ? 1 : 0) - (pressed.has("a") || pressed.has("arrowleft") ? 1 : 0);
+      controls.rodAxis = (pressed.has("w") || pressed.has("arrowup") ? 1 : 0) - (pressed.has("s") || pressed.has("arrowdown") ? 1 : 0);
+      controls.reeling = pressed.has(" ") || pressed.has("space");
+    };
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+      const key = event.key.toLowerCase();
+      if (key === "enter" && pendingFightRef.current && stateRef.current.fight.outcome !== "active") {
+        event.preventDefault();
+        window.location.hash = "#game";
+        return;
+      }
+      if (["a", "d", "w", "s", "arrowleft", "arrowright", "arrowup", "arrowdown", " ", "space"].includes(key)) {
+        event.preventDefault();
+        pressed.add(key);
+        updateAxes();
+      }
+      if (key === "f") {
+        event.preventDefault();
+        void document.documentElement.requestFullscreen?.();
+      }
+      if (key === "p") {
+        stateRef.current.paused = !stateRef.current.paused;
+        publish();
+      }
+      if (key === "r") reset();
+    }
+
+    function handleKeyUp(event: KeyboardEvent) {
+      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+      pressed.delete(event.key.toLowerCase());
+      updateAxes();
+    }
+
+    function handlePointerDown(event: MouseEvent) {
+      if (event.button === 0 && event.target instanceof HTMLCanvasElement) {
+        stateRef.current.controls.reeling = true;
+      }
+    }
+
+    function handlePointerUp() {
+      stateRef.current.controls.reeling = false;
+      pressed.delete(" ");
+      pressed.delete("space");
+    }
+
+    function handleWheel(event: WheelEvent) {
+      if (!(event.target instanceof HTMLCanvasElement)) return;
+      event.preventDefault();
+      const direction = event.deltaY > 0 ? -1 : 1;
+      stateRef.current.reel.dragThreshold = Math.max(80, Math.min(450, stateRef.current.reel.dragThreshold + direction * 10));
+      publish();
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("mouseup", handlePointerUp);
+    window.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("mouseup", handlePointerUp);
+      window.removeEventListener("wheel", handleWheel);
+    };
+  }, [publish, reset]);
+
+  const setMode = (mode: FightLabState["mode"]) => {
+    stateRef.current.mode = mode;
+    publish();
+  };
+
+  return (
+    <main className="fight-lab-shell">
+      <header className="fight-lab-header">
+        <div>
+          <a className="lab-back-link" href={pendingFightRef.current ? "#game" : "#simulator"}>
+            <ChevronLeft size={16} /> {pendingFightRef.current ? "返回钓场" : "返回成长模拟器"}
+          </a>
+          <p className="eyebrow">PHYSICS VERTICAL SLICE</p>
+          <h1>{pendingFightRef.current ? `搏鱼 · ${pendingFightRef.current.fish.speciesName}` : "搏鱼实验室"}</h1>
+          <p>{pendingFightRef.current ? `${pendingFightRef.current.pointName}中鱼，${pendingFightRef.current.fish.weightKg}kg；控制张力，把它带回岸边。` : "先建立可观测、可重复的物理试验场，再逐步接入鱼线、鱼竿与搏鱼操作。"}</p>
+        </div>
+        <div className="lab-header-actions">
+          <button type="button" className="secondary-button compact" onClick={() => setMode(snapshot.mode === "debug" ? "game" : "debug")}>
+            <Bug size={15} /> {snapshot.mode === "debug" ? "关闭调试显示" : "打开调试显示"}
+          </button>
+          <button type="button" className="icon-button" title="全屏（F）" onClick={() => void document.documentElement.requestFullscreen?.()}>
+            <Maximize2 size={17} />
+          </button>
+        </div>
+      </header>
+
+      <section className="fight-lab-grid">
+        <div className="fight-stage-card">
+          <div className="fight-stage-toolbar">
+            <div>
+              <span className={`lab-live-dot ${snapshot.paused ? "paused" : ""}`} />
+              {snapshot.paused ? "已暂停" : "实时运行"}
+            </div>
+            <div className="lab-toolbar-actions">
+              <button
+                type="button"
+                className="secondary-button compact"
+                onClick={() => {
+                  stateRef.current.paused = !stateRef.current.paused;
+                  publish();
+                }}
+              >
+                {snapshot.paused ? <Play size={15} /> : <Pause size={15} />}
+                {snapshot.paused ? "继续" : "暂停"}
+              </button>
+              <button type="button" className="secondary-button compact" onClick={reset}>
+                <RotateCcw size={15} /> 重置
+              </button>
+            </div>
+          </div>
+          <FightLabCanvas
+            stateRef={stateRef}
+            onReady={useCallback(
+              (render: () => void) => {
+                renderRef.current = render;
+                publish();
+              },
+              [publish]
+            )}
+          />
+          <TensionGauge
+            tension={snapshot.line.tension}
+            loadRatio={snapshot.rod.loadRatio}
+            maxTension={snapshot.rod.maxTension}
+            tautness={snapshot.line.tautness}
+          />
+          <FishTelemetryCard
+            fish={snapshot.fish}
+            rodTipTension={snapshot.line.rodTipTension}
+            fishEndpointTension={snapshot.line.fishEndpointTension}
+          />
+          {snapshot.fight.outcome !== "active" && (
+            <div className={`fight-result-overlay ${snapshot.fight.outcome}`}>
+              <span>{outcomeLabel(snapshot.fight.outcome).eyebrow}</span>
+              <strong>{outcomeLabel(snapshot.fight.outcome).title}</strong>
+              {pendingFightRef.current ? (
+                <a className="primary-button" href="#game"><ChevronLeft size={16} /> 返回钓场结算</a>
+              ) : (
+                <button type="button" className="primary-button" onClick={reset}>
+                  <RotateCcw size={16} /> 重新开始
+                </button>
+              )}
+            </div>
+          )}
+          <div className="fight-stage-caption">
+            <span>橙色为 XPBD 鱼线节点，浅色为分段竿身采样点；金色鱼竿表示进入安全满弓。</span>
+            <span>A/D 移动 · W/S 控竿 · 空格/左键收线 · 滚轮调泄力</span>
+          </div>
+        </div>
+
+        <aside className="fight-debug-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">LIVE TELEMETRY</p>
+              <h2>实时观测</h2>
+            </div>
+            <Activity size={20} />
+          </div>
+          <div className="lab-config-grid">
+            <label>
+              <span>鱼线延展</span>
+              <select
+                value={snapshot.configuration.linePreset}
+                onChange={(event) => resetWithConfiguration({ linePreset: event.target.value as FightLabConfiguration["linePreset"] })}
+              >
+                <option value="low">低延展</option>
+                <option value="medium">中延展</option>
+                <option value="high">高延展</option>
+              </select>
+            </label>
+            <label>
+              <span>鱼竿硬度</span>
+              <select
+                value={snapshot.configuration.rodPower}
+                onChange={(event) => resetWithConfiguration({ rodPower: event.target.value as FightLabConfiguration["rodPower"] })}
+              >
+                <option value="hard">硬竿</option>
+                <option value="medium">中竿</option>
+                <option value="soft">软竿</option>
+              </select>
+            </label>
+            <label>
+              <span>鱼竿调性</span>
+              <select
+                value={snapshot.configuration.rodAction}
+                onChange={(event) => resetWithConfiguration({ rodAction: event.target.value as FightLabConfiguration["rodAction"] })}
+              >
+                <option value="fast">Fast · 竿梢</option>
+                <option value="moderate">Moderate · 前半</option>
+                <option value="slow">Slow · 全竿</option>
+              </select>
+            </label>
+            <label>
+              <span>最大拉力</span>
+              <select
+                value={snapshot.configuration.rodLoadPreset}
+                onChange={(event) => resetWithConfiguration({ rodLoadPreset: event.target.value as FightLabConfiguration["rodLoadPreset"] })}
+              >
+                <option value="light">轻型 · 160</option>
+                <option value="standard">标准 · 420</option>
+                <option value="heavy">重型 · 560</option>
+              </select>
+            </label>
+            <label>
+              <span>满弓稳线</span>
+              <select
+                value={snapshot.configuration.fullBendStability ? "on" : "off"}
+                onChange={(event) => resetWithConfiguration({ fullBendStability: event.target.value === "on" })}
+              >
+                <option value="on">装备</option>
+                <option value="off">不装备</option>
+              </select>
+            </label>
+            <label>
+              <span>物理节点</span>
+              <select
+                value={snapshot.line.nodeCount}
+                onChange={(event) => resetWithConfiguration({ nodeCount: Number(event.target.value) as FightLabConfiguration["nodeCount"] })}
+              >
+                <option value="16">16</option>
+                <option value="32">32</option>
+                <option value="64">64</option>
+                <option value="128">128</option>
+              </select>
+            </label>
+          </div>
+          <MetricRow label="运行时间" value={`${(snapshot.elapsedMs / 1000).toFixed(1)} s`} />
+          <MetricRow label="鱼线节点" value={`${snapshot.line.nodeCount}`} />
+          <MetricRow label="鱼线静长" value={`${snapshot.line.restLength.toFixed(1)} px`} />
+          <MetricRow label="实际长度" value={`${snapshot.line.actualLength.toFixed(1)} px`} />
+          <MetricRow label="端点直距" value={`${snapshot.line.endpointDistance.toFixed(1)} px`} />
+          <MetricRow label="伸长率" value={`${(snapshot.line.stretchRatio * 100).toFixed(2)}%`} />
+          <MetricRow label="松弛余量" value={`${(snapshot.line.slackRatio * 100).toFixed(2)}%`} />
+          <MetricRow label="竿尖形变" value={`${snapshot.rod.deflection.toFixed(1)} px`} />
+          <MetricRow label="鱼竿配置" value={`${snapshot.rod.power} / ${snapshot.rod.action}`} />
+          <MetricRow label="鱼竿负载" value={`${(snapshot.rod.loadRatio * 100).toFixed(0)}% / ${snapshot.rod.maxTension}`} />
+          <MetricRow label="弯曲利用率" value={`${(snapshot.rod.bendRatio * 100).toFixed(0)}%`} />
+          <MetricRow label="满弓稳线" value={snapshot.rod.fullBendSkillActive ? "已激活" : snapshot.rod.fullBend ? "保持中" : "未触发"} />
+          <MetricRow label="张力" value={`${snapshot.line.tension.toFixed(2)}`} accent />
+          <MetricRow label="竿尖线拉力" value={`${snapshot.line.rodTipTension.toFixed(2)}`} />
+          <MetricRow label="鱼端约束拉力" value={`${snapshot.line.fishEndpointTension.toFixed(2)}`} />
+          <MetricRow label="张力变化率" value={`${snapshot.line.tensionRate.toFixed(0)} /s`} />
+          <MetricRow label="摩擦片阈值" value={`${snapshot.reel.dragThreshold.toFixed(0)}`} />
+          <MetricRow label="摇轮阻力" value={`${snapshot.reel.resistance.toFixed(1)}`} />
+          <MetricRow label="实际收线" value={`${snapshot.reel.retrieveSpeed.toFixed(1)} px/s`} />
+          <MetricRow label="自动出线" value={snapshot.reel.isPayingOut ? `${snapshot.reel.payoutSpeed.toFixed(1)} px/s` : "未触发"} />
+          <MetricRow label="蹬地速度保留" value={`${(snapshot.player.moveRetention * 100).toFixed(0)}%`} />
+          <MetricRow label="转竿阻力矩" value={`${snapshot.rod.torqueResistance.toFixed(1)}`} />
+          <MetricRow label="实际转竿速度" value={`${snapshot.rod.turnSpeed.toFixed(1)}°/s`} />
+          <MetricRow label="断线风险" value={`${Math.min(100, (snapshot.fight.overTensionSeconds / snapshot.fight.breakGraceSeconds) * 100).toFixed(0)}%`} />
+          <MetricRow label="断竿风险" value={`${Math.min(100, (snapshot.fight.rodOverloadSeconds / snapshot.fight.rodBreakGraceSeconds) * 100).toFixed(0)}%`} />
+          <MetricRow label="松线风险" value={`${Math.min(100, (snapshot.fight.slackSeconds / snapshot.fight.slackGraceSeconds) * 100).toFixed(0)}%`} />
+          <MetricRow label="鱼耐力（当前 / Max）" value={`${snapshot.fish.stamina.toFixed(1)} / ${snapshot.fish.maxStamina.toFixed(1)}`} />
+          <MetricRow label="鱼主动发力" value={`${snapshot.fish.outputForce.toFixed(1)}`} />
+          <MetricRow label="鱼发力方向" value={formatDirection(snapshot.fish.forceDirectionX, snapshot.fish.forceDirectionY, snapshot.fish.forceDirectionDeg)} />
+          <MetricRow label="线对鱼作用力" value={`${snapshot.fish.lineForce.toFixed(1)}`} />
+          <MetricRow label="鱼行为" value={snapshot.fish.behavior} />
+          <MetricRow label="物理耗时" value={`${snapshot.performance.physicsMs.toFixed(3)} ms`} />
+
+          <div className="lab-placeholder-card">
+            <strong>属性职责</strong>
+            <p>硬度管弯多少，调性管哪里弯，最大拉力管何时过载；满弓稳线只在稳定满弓后降低脱钩风险。</p>
+          </div>
+        </aside>
+      </section>
+    </main>
+  );
+}
+
+function createSessionFightState(
+  session: PendingFightSession | null,
+  configuration: Partial<FightLabConfiguration> = {}
+): FightLabState {
+  const state = createFightLabState(configuration);
+  if (!session) return state;
+  const weightScale = Math.sqrt(Math.max(0.05, session.fish.weightKg));
+  state.fish.strength = Math.min(190, 66 + weightScale * 28);
+  state.fish.endurance = Math.min(2.2, 0.82 + weightScale * 0.22);
+  state.fish.maxStamina = 100 * state.fish.endurance;
+  state.fish.stamina = state.fish.maxStamina;
+  return state;
+}
+
+function MetricRow({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <div className={`lab-metric-row ${accent ? "accent" : ""}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function FishTelemetryCard({
+  fish,
+  rodTipTension,
+  fishEndpointTension
+}: {
+  fish: FightLabState["fish"];
+  rodTipTension: number;
+  fishEndpointTension: number;
+}) {
+  const staminaRatio = Math.max(0, Math.min(1, fish.stamina / Math.max(1, fish.maxStamina)));
+  return (
+    <section className="fish-telemetry-card" aria-label="鱼体实时数据">
+      <div className="fish-telemetry-heading">
+        <span>鱼体实时数据</span>
+        <strong>{behaviorLabel(fish.behavior)}</strong>
+      </div>
+      <div className="fish-stamina-heading">
+        <span>耐力（当前 / Max）</span>
+        <strong>{fish.stamina.toFixed(1)} / {fish.maxStamina.toFixed(1)}</strong>
+      </div>
+      <div className="fish-stamina-track"><span style={{ width: `${staminaRatio * 100}%` }} /></div>
+      <div className="fish-force-grid">
+        <TelemetryDatum label="鱼主动发力" value={fish.outputForce.toFixed(1)} />
+        <TelemetryDatum
+          label="发力方向"
+          value={formatDirection(fish.forceDirectionX, fish.forceDirectionY, fish.forceDirectionDeg)}
+        />
+        <TelemetryDatum label="线对鱼作用力" value={fish.lineForce.toFixed(1)} />
+        <TelemetryDatum label="竿尖线拉力" value={rodTipTension.toFixed(1)} />
+      </div>
+      <small>鱼端约束 {fishEndpointTension.toFixed(1)} × 传力系数 0.32</small>
+    </section>
+  );
+}
+
+function TelemetryDatum({ label, value }: { label: string; value: string }) {
+  return <div><span>{label}</span><strong>{value}</strong></div>;
+}
+
+function formatDirection(x: number, y: number, degrees: number): string {
+  const horizontal = x > 0.35 ? "右" : x < -0.35 ? "左" : "";
+  const vertical = y > 0.35 ? "下" : y < -0.35 ? "上" : "";
+  const label = `${horizontal}${vertical}` || "静止";
+  const arrow = x > 0.35 ? (y > 0.35 ? "↘" : y < -0.35 ? "↗" : "→") : x < -0.35 ? (y > 0.35 ? "↙" : y < -0.35 ? "↖" : "←") : y > 0 ? "↓" : "↑";
+  return `${arrow} ${label} ${degrees.toFixed(0)}°`;
+}
+
+function behaviorLabel(behavior: FightLabState["fish"]["behavior"]): string {
+  if (behavior === "pull") return "持续拉扯";
+  if (behavior === "burst") return "爆发";
+  if (behavior === "recover") return "恢复";
+  return "巡游";
+}
+
+function TensionGauge({
+  tension,
+  loadRatio,
+  maxTension,
+  tautness
+}: {
+  tension: number;
+  loadRatio: number;
+  maxTension: number;
+  tautness: number;
+}) {
+  const percentage = Math.max(0, loadRatio * 100);
+  const level = percentage >= 90 ? "danger" : percentage >= 65 ? "warning" : "safe";
+  const isSlack = tautness < 0.05;
+  return (
+    <div
+      className={`tension-gauge ${level} ${isSlack ? "slack" : ""}`}
+      role="progressbar"
+      aria-label="鱼竿最大拉力使用率"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.min(100, Math.round(percentage))}
+    >
+      <div className="tension-gauge-heading">
+        <span>{isSlack ? "鱼线松弛" : "当前拉力"}</span>
+        <strong>{percentage.toFixed(0)}%</strong>
+      </div>
+      <div className="tension-gauge-track">
+        <span style={{ width: `${Math.min(100, percentage)}%` }} />
+      </div>
+      <small>{tension.toFixed(0)} / {maxTension.toFixed(0)}</small>
+    </div>
+  );
+}
+
+function outcomeLabel(outcome: FightLabState["fight"]["outcome"]) {
+  if (outcome === "landed") return { eyebrow: "CONTROLLED LANDING", title: "成功上岸" };
+  if (outcome === "line-broken") return { eyebrow: "TENSION FAILURE", title: "鱼线断裂" };
+  if (outcome === "rod-broken") return { eyebrow: "ROD OVERLOAD", title: "鱼竿过载" };
+  return { eyebrow: "HOOK LOST", title: "松线脱钩" };
+}

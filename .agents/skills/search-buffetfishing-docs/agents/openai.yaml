@@ -1,0 +1,4 @@
+interface:
+  display_name: "BuffetFishing 本地文档优先"
+  short_description: "优先检索本地项目文档，仅在必要时查询飞书中的上位项目资料"
+  default_prompt: "Use $search-buffetfishing-docs to search the local BuffetFishing project documents first and consult Feishu only if material upstream context is still missing."

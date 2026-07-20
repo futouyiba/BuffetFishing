@@ -1,0 +1,322 @@
+{
+  "schema": "feishu-knowledge-export/docast-lite@0.1",
+  "title": "FG 钓鱼玩家成长模拟器 v2 需求规格",
+  "source_url": "https://pisn3u3ony2.feishu.cn/docx/MxrKdRsgWoPSp0xYQtbcIRZmnMf?from=from_copylink",
+  "resources": [
+    {
+      "id": "table-001",
+      "type": "table",
+      "path": "assets/table-001.md",
+      "source": "Markdown table lines 11-13",
+      "summary": "1 data rows x 3 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-001-csv",
+      "type": "table_csv",
+      "path": "assets/table-001.csv",
+      "source": "Derived from table-001",
+      "summary": "CSV copy of table-001.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-002",
+      "type": "table",
+      "path": "assets/table-002.md",
+      "source": "Markdown table lines 29-34",
+      "summary": "4 data rows x 6 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-002-csv",
+      "type": "table_csv",
+      "path": "assets/table-002.csv",
+      "source": "Derived from table-002",
+      "summary": "CSV copy of table-002.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-003",
+      "type": "table",
+      "path": "assets/table-003.md",
+      "source": "Markdown table lines 44-49",
+      "summary": "4 data rows x 2 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-003-csv",
+      "type": "table_csv",
+      "path": "assets/table-003.csv",
+      "source": "Derived from table-003",
+      "summary": "CSV copy of table-003.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-004",
+      "type": "table",
+      "path": "assets/table-004.md",
+      "source": "Markdown table lines 53-59",
+      "summary": "5 data rows x 4 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-004-csv",
+      "type": "table_csv",
+      "path": "assets/table-004.csv",
+      "source": "Derived from table-004",
+      "summary": "CSV copy of table-004.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-005",
+      "type": "table",
+      "path": "assets/table-005.md",
+      "source": "Markdown table lines 65-70",
+      "summary": "4 data rows x 5 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-005-csv",
+      "type": "table_csv",
+      "path": "assets/table-005.csv",
+      "source": "Derived from table-005",
+      "summary": "CSV copy of table-005.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-006",
+      "type": "table",
+      "path": "assets/table-006.md",
+      "source": "Markdown table lines 78-83",
+      "summary": "4 data rows x 3 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-006-csv",
+      "type": "table_csv",
+      "path": "assets/table-006.csv",
+      "source": "Derived from table-006",
+      "summary": "CSV copy of table-006.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-007",
+      "type": "table",
+      "path": "assets/table-007.md",
+      "source": "Markdown table lines 103-114",
+      "summary": "10 data rows x 2 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-007-csv",
+      "type": "table_csv",
+      "path": "assets/table-007.csv",
+      "source": "Derived from table-007",
+      "summary": "CSV copy of table-007.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-008",
+      "type": "table",
+      "path": "assets/table-008.md",
+      "source": "Markdown table lines 124-130",
+      "summary": "5 data rows x 4 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-008-csv",
+      "type": "table_csv",
+      "path": "assets/table-008.csv",
+      "source": "Derived from table-008",
+      "summary": "CSV copy of table-008.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-009",
+      "type": "table",
+      "path": "assets/table-009.md",
+      "source": "Markdown table lines 150-156",
+      "summary": "5 data rows x 6 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-009-csv",
+      "type": "table_csv",
+      "path": "assets/table-009.csv",
+      "source": "Derived from table-009",
+      "summary": "CSV copy of table-009.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-010",
+      "type": "table",
+      "path": "assets/table-010.md",
+      "source": "Markdown table lines 174-188",
+      "summary": "13 data rows x 3 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-010-csv",
+      "type": "table_csv",
+      "path": "assets/table-010.csv",
+      "source": "Derived from table-010",
+      "summary": "CSV copy of table-010.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-011",
+      "type": "table",
+      "path": "assets/table-011.md",
+      "source": "Markdown table lines 246-251",
+      "summary": "4 data rows x 3 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-011-csv",
+      "type": "table_csv",
+      "path": "assets/table-011.csv",
+      "source": "Derived from table-011",
+      "summary": "CSV copy of table-011.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-012",
+      "type": "table",
+      "path": "assets/table-012.md",
+      "source": "Markdown table lines 257-265",
+      "summary": "7 data rows x 2 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-012-csv",
+      "type": "table_csv",
+      "path": "assets/table-012.csv",
+      "source": "Derived from table-012",
+      "summary": "CSV copy of table-012.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-013",
+      "type": "table",
+      "path": "assets/table-013.md",
+      "source": "Markdown table lines 269-280",
+      "summary": "10 data rows x 2 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-013-csv",
+      "type": "table_csv",
+      "path": "assets/table-013.csv",
+      "source": "Derived from table-013",
+      "summary": "CSV copy of table-013.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-014",
+      "type": "table",
+      "path": "assets/table-014.md",
+      "source": "Markdown table lines 286-305",
+      "summary": "18 data rows x 4 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-014-csv",
+      "type": "table_csv",
+      "path": "assets/table-014.csv",
+      "source": "Derived from table-014",
+      "summary": "CSV copy of table-014.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    },
+    {
+      "id": "table-015",
+      "type": "table",
+      "path": "assets/table-015.md",
+      "source": "Markdown table lines 341-357",
+      "summary": "15 data rows x 2 columns. Open the table asset when exact values or column names matter.",
+      "open_when": [
+        "需要精确行列值、字段名、公式或完整表格上下文",
+        "需要将表格交给程序处理或二次分析"
+      ]
+    },
+    {
+      "id": "table-015-csv",
+      "type": "table_csv",
+      "path": "assets/table-015.csv",
+      "source": "Derived from table-015",
+      "summary": "CSV copy of table-015.",
+      "open_when": [
+        "需要用电子表格或脚本处理该表格"
+      ]
+    }
+  ]
+}

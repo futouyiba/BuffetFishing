@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vite/
+.venv/
+coverage/
+output/
+*.log
+.DS_Store
