@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bell,
   BookOpen,
   CalendarDays,
   ChevronRight,
+  CircleDot,
   CloudRain,
   CloudSun,
   Coins,
@@ -13,11 +14,13 @@ import {
   Fish,
   Gauge,
   Home,
+  Hand,
   Layers3,
   LockKeyhole,
   MapPin,
   Map,
   Radio,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   Target,
@@ -49,7 +52,6 @@ import {
   getMarketOrderEligibility,
   getMarketOrderReachability,
   getTacklePrice,
-  getWeightedFishCandidates,
   hookFish,
   deliverMarketOrder,
   replaceMarketOrder,
@@ -220,15 +222,15 @@ const STRATEGIES: Strategy[] = ["跑刀", "稳健", "猛攻"];
 export const W5_ROUTES: RouteProfile[] = [
   {
     id: "familiar", label: "熟悉鱼经营", strategy: "跑刀", result: "低成本基线", tradeoff: "目标尾部较低",
-    presentation: { lure: "传统饵为主 · 小型软虫试探", workLayer: "中下层", retrieve: "慢速短程", pause: "每段停 2 拍", path: "A 区熟悉结构外侧", mainVariable: "是否加入一次软虫试探" }
+    presentation: { lure: "传统饵为主 · 小型软虫试探", workLayer: "中下层", retrieve: "慢速短程", pause: "每段停 2 拍", path: "当前落点直线回收", mainVariable: "是否加入一次软虫试探" }
   },
   {
     id: "open-lure", label: "开阔边缘路亚", strategy: "稳健", result: "标准搜索推进", tradeoff: "搜索与拟饵成本中等", lureId: "w5-open-candidate",
-    presentation: { lure: "悬浮米诺", workLayer: "中上层", retrieve: "匀速两段 + 轻抽", pause: "转折停 1 拍", path: "A/B 开阔边缘扇形覆盖", mainVariable: "回收节奏" }
+    presentation: { lure: "悬浮米诺", workLayer: "中上层", retrieve: "匀速两段 + 轻抽", pause: "转折停 1 拍", path: "当前落点直线回收", mainVariable: "回收节奏" }
   },
   {
     id: "cover-attack", label: "遮蔽物猛攻", strategy: "猛攻", result: "高尾部身份", tradeoff: "挂底、磨线与空窗更高", lureId: "w5-cover-candidate",
-    presentation: { lure: "防挂软虫", workLayer: "结构边缘中层", retrieve: "短抽慢收", pause: "过木前停 1 拍", path: "B 区沉木外缘平行通过", mainVariable: "经过结构的路径" }
+    presentation: { lure: "防挂软虫", workLayer: "结构边缘中层", retrieve: "短抽慢收", pause: "过木前停 1 拍", path: "当前落点直线回收", mainVariable: "落点与结构距离" }
   }
 ];
 
@@ -413,6 +415,8 @@ export function GameMode() {
   const [fishBookOpen, setFishBookOpen] = useState(false);
   const [primaryPage, setPrimaryPage] = useState<PrimaryPage>("water");
   const [contextPanel, setContextPanel] = useState<ContextPanel | null>(null);
+  const [fishEvidenceOpen, setFishEvidenceOpen] = useState(false);
+  const [manualControl, setManualControl] = useState(false);
   const [selectedTackleId, setSelectedTackleId] = useState<string | null>(null);
   const [purchaseCandidateId, setPurchaseCandidateId] = useState<string | null>(null);
   const [tackleReceipt, setTackleReceipt] = useState<TackleReturnReceipt | null>(null);
@@ -611,6 +615,24 @@ export function GameMode() {
     : isW5Candidate
       ? "迁移旧知识，并证明一条可持续路线"
       : "结合环境与渔获证据，完成当前水域计划";
+  const targetDepth = hotspot.layer === "surface" ? "0.5–1.5 米" : hotspot.layer === "mid" ? "2–4 米" : hotspot.layer === "bottom" ? "4–7 米" : "1–5 米";
+  const controlTechnique = isW5Candidate
+    ? activeRoute.id === "open-lure" ? "三小一大" : activeRoute.id === "cover-attack" ? "短抽慢收" : "缓收停顿"
+    : player?.activeStrategy === "猛攻" ? "短抽慢收" : player?.activeStrategy === "跑刀" ? "匀收快搜" : "三小一大";
+  const castIsLive = phase === "waiting" || phase === "presenting";
+  const castCoverage = phase === "waiting" ? 54 : w5Presentation.coverage;
+  const lureTravel = Math.max(0.08, 1 - castCoverage / 100);
+  const lurePosition = {
+    x: 50 + (hotspot.x - 50) * lureTravel,
+    y: 92 + (hotspot.y - 92) * lureTravel
+  };
+  const estimatedDepth = phase === "planning"
+    ? "尚未入水"
+    : hotspot.layer === "surface"
+      ? `${(0.7 + castCoverage * 0.006).toFixed(1)} 米`
+      : hotspot.layer === "mid"
+        ? `${(2.2 + castCoverage * 0.015).toFixed(1)} 米`
+        : hotspot.layer === "bottom" ? `${(4.1 + castCoverage * 0.022).toFixed(1)} 米` : `${(1.4 + castCoverage * 0.018).toFixed(1)} 米`;
 
   useEffect(() => {
     for (const timer of presentationTimersRef.current) window.clearTimeout(timer);
@@ -628,15 +650,10 @@ export function GameMode() {
     biteStartedAtRef.current = null;
     setHookedFish(null);
     setPhase("planning");
+    setManualControl(false);
+    setFishEvidenceOpen(false);
   }, [activeRoute.id, hotspot.id, venue]);
   const venueState = player ? { ...player, currentWeather: venueProfile.weather } : null;
-  const predictedFish = useMemo(() => {
-    if (!data || !venueState) return [];
-    return getWeightedFishCandidates(data, venueState, hotspot.layer)
-      .sort((a, b) => b.weight - a.weight)
-      .slice(0, 4);
-  }, [data, hotspot.layer, player?.activeSpot, player?.activeStrategy, venueProfile.weather]);
-
   useEffect(() => {
     if (!player || !data) return;
     window.render_game_to_text = () => JSON.stringify({
@@ -986,10 +1003,19 @@ export function GameMode() {
         broadcastTier: record.broadcastTier ?? "none"
       })),
       phase,
+      fishEvidenceOpen,
+      castPlan: journeyStage === "spot" ? {
+        targetDepth,
+        controlTechnique,
+        path: "当前落点直线回收",
+        currentDrift: "轻微",
+        autoControl: manualControl ? "manual" : "auto",
+        coverage: castCoverage
+      } : null,
       w5Presentation: isW5Candidate ? w5Presentation : null
     });
     return () => { delete window.render_game_to_text; };
-  }, [activeRoute.label, creelSaleOpen, creelSaleSummary, currentGoal, data, hotspot, isW5Candidate, journeyStage, mapMode, orderReplacementReceipt, phase, player, primaryPage, purchaseCandidate, resumeDecision, selectedOrder, selectedOrderEligibility, settlement, showCover, showHotspots, showPoints, tackleReceipt, venue, venueProfile, w5Presentation]);
+  }, [activeRoute.label, castCoverage, controlTechnique, creelSaleOpen, creelSaleSummary, currentGoal, data, fishEvidenceOpen, hotspot, isW5Candidate, journeyStage, manualControl, mapMode, orderReplacementReceipt, phase, player, primaryPage, purchaseCandidate, resumeDecision, selectedOrder, selectedOrderEligibility, settlement, showCover, showHotspots, showPoints, tackleReceipt, targetDepth, venue, venueProfile, w5Presentation]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -1012,6 +1038,11 @@ export function GameMode() {
         return;
       }
       if (event.key === "Escape") {
+        if (fishEvidenceOpen) {
+          event.preventDefault();
+          setFishEvidenceOpen(false);
+          return;
+        }
         if (phase === "presenting" || phase === "refused") {
           event.preventDefault();
           retrieveW5Presentation();
@@ -1153,6 +1184,8 @@ export function GameMode() {
       setNotice("当前路线拟饵已用尽；可在钓具页补给低成本运行候选，或切换熟悉鱼路线恢复。");
       return;
     }
+    setManualControl(false);
+    setFishEvidenceOpen(false);
     const sessionState = startRuntimeBoundRouteSession(data, player, venue, activePlan?.routeId ?? "familiar");
     const hooked = hookFish(data, sessionState, {
       waterLayer: hotspot.layer,
@@ -1252,6 +1285,7 @@ export function GameMode() {
   function retrieveW5Presentation() {
     if (!isW5Candidate || (phase !== "presenting" && phase !== "refused")) return;
     clearPresentationTimers();
+    setManualControl(false);
     biteStartedAtRef.current = null;
     setHookedFish(null);
     setPhase("planning");
@@ -1279,6 +1313,43 @@ export function GameMode() {
       adjustedMainVariable: true
     }));
     updateActivePlan({ nextAction: `只改${activeRoute.presentation.mainVariable}后，在${hotspot.name}复投` });
+  }
+
+  function interveneManually() {
+    if (!castIsLive) return;
+    if (!manualControl) {
+      clearPresentationTimers();
+      setManualControl(true);
+      setW5Presentation((current) => ({
+        ...current,
+        signal: "人工接管中 · 左键收线，滚轮调整卸力",
+        nextAction: "完成这一竿，或恢复方案后按当前点复投"
+      }));
+      setNotice("已人工接管：左键收线，滚轮调整卸力；落点与目标水层保持不变。");
+      return;
+    }
+    if (isW5Candidate) retrieveW5Presentation();
+    else {
+      if (waitingTimerRef.current !== null) window.clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+      setHookedFish(null);
+      setPhase("planning");
+      setManualControl(false);
+    }
+    setNotice("已保存本点方案；可直接按相同落点恢复自动试探。");
+  }
+
+  function pauseAndReviewPlan() {
+    if (!castIsLive) return;
+    if (isW5Candidate) retrieveW5Presentation();
+    else {
+      if (waitingTimerRef.current !== null) window.clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+      setHookedFish(null);
+      setPhase("planning");
+    }
+    setManualControl(false);
+    setNotice("已暂停本竿并返回方案；当前落点保持不变。");
   }
 
   function enterFight() {
@@ -1570,7 +1641,7 @@ export function GameMode() {
       )}
 
       {primaryPage === "water" ? (
-      <section className="water-workspace">
+      <section className={`water-workspace ${journeyStage === "spot" ? "spot-active" : ""}`}>
         <aside className="venue-ledger" aria-label="钓场比较">
           <div className="ledger-title">
             <div><p>VENUE LEDGER</p><h2>切换钓场</h2></div>
@@ -1620,7 +1691,7 @@ export function GameMode() {
           </div>
         </aside>
 
-        <section className="venue-intelligence">
+        <section className={`venue-intelligence ${journeyStage === "spot" ? "spot-mode" : ""}`}>
           <div className="venue-context">
             <div className="context-title">
               {journeyStage === "spot" && <button type="button" onClick={() => setJourneyStage("browse")} aria-label="返回钓场概览"><ArrowLeft size={17} /></button>}
@@ -1638,8 +1709,30 @@ export function GameMode() {
             </div>
           </div>
 
+          <div className={`spot-map-stage ${phase === "planning" ? "planning" : "live"}`}>
+            {journeyStage === "spot" && (
+              <aside className="cast-stage-label" aria-label="当前抛投阶段">
+                <div>
+                  <p>{phase === "planning" ? "抛投前" : "落水后"}</p>
+                  <strong>{phase === "planning" ? "规划落点与方案" : manualControl ? "人工接管中" : "LIVE 试探中"}</strong>
+                </div>
+                <span>本点连续试验</span>
+                <small>保持当前点</small>
+                <button type="button" onClick={() => setJourneyStage("browse")}><ArrowLeft size={14} />更换钓场或钓点</button>
+              </aside>
+            )}
+
           <div className="water-map-frame">
             <img className="water-map-image" src={MAP_IMAGES[mapMode]} alt={`${venueProfile.name}${MAP_MODE_LABELS[mapMode]}图层`} />
+            {journeyStage === "spot" && (
+              <>
+                <svg className="cast-line-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="当前落点的直线回收路径">
+                  <line x1="50" y1="92" x2={hotspot.x} y2={hotspot.y} />
+                </svg>
+                <span className="cast-origin" style={{ left: "50%", top: "92%" }} aria-label="玩家位置"><Crosshair size={18} /></span>
+                {castIsLive && <span className="lure-live-marker" style={{ left: `${lurePosition.x}%`, top: `${lurePosition.y}%` }} aria-label={`拟饵当前位置，估计深度 ${estimatedDepth}`}><CircleDot size={20} /></span>}
+              </>
+            )}
             <div className="map-mode-control" role="group" aria-label="主地图图层">
               {(["terrain", "substrate", "temperature"] as MapMode[]).map((mode) => (
                 <button type="button" key={mode} className={mapMode === mode ? "active" : ""} onClick={() => updateActivePlan({ mapMode: mode })} aria-pressed={mapMode === mode}>
@@ -1683,21 +1776,11 @@ export function GameMode() {
               <span>{mapMode === "substrate" ? "沙 · 砾石 · 岩 · 泥" : mapMode === "temperature" ? "浅水偏暖 · 深水偏冷" : "等深线 1m · 结构常显"}</span>
             </div>
 
-            {phase === "waiting" && <div className="water-phase-overlay"><Waves size={34} /><h3>正在读取鱼口</h3><p>{hotspot.name} · 请留意浮漂与水面信号</p></div>}
+            {phase === "waiting" && <div className="live-water-signal"><Waves size={18} /><div><strong>拟饵已落水 · 正在自动试探</strong><small>{hotspot.name} · 直线回收，水流仅造成轻微横偏</small></div></div>}
             {phase === "presenting" && (
-              <div className="water-phase-overlay w5-presentation-overlay">
-                <span className="presentation-stage">{presentationStageLabel(w5Presentation.stage)}</span>
-                <h3>{w5Presentation.signal}</h3>
-                <div className="presentation-progress" aria-label={`覆盖进度 ${w5Presentation.coverage}%`}><i style={{ width: `${w5Presentation.coverage}%` }} /></div>
-                <strong>覆盖进度 {w5Presentation.coverage}%</strong>
-                <dl>
-                  <div><dt>工作层</dt><dd>{activeRoute.presentation.workLayer}</dd></div>
-                  <div><dt>回收</dt><dd>{activeRoute.presentation.retrieve}</dd></div>
-                  <div><dt>停顿</dt><dd>{activeRoute.presentation.pause}</dd></div>
-                  <div><dt>路径</dt><dd>{activeRoute.presentation.path}</dd></div>
-                </dl>
-                <p>{w5Presentation.nextAction}</p>
-                <button type="button" className="water-link-button presentation-retrieve" onClick={retrieveW5Presentation}>收回并记录</button>
+              <div className={`live-water-signal ${manualControl ? "manual" : ""}`}>
+                {manualControl ? <Hand size={18} /> : <RefreshCw size={18} />}
+                <div><strong>{w5Presentation.signal}</strong><small>{presentationStageLabel(w5Presentation.stage)} · 覆盖 {w5Presentation.coverage}% · {w5Presentation.nextAction}</small></div>
               </div>
             )}
             {phase === "refused" && (
@@ -1725,6 +1808,42 @@ export function GameMode() {
             )}
           </div>
 
+          {journeyStage === "spot" && phase === "planning" && (
+            <aside className="cast-plan-panel" aria-label="本竿抛投方案">
+              <section><span>落点</span><strong>{hotspot.name}</strong><small>{hotspot.label} · {data.layer_labels[hotspot.layer]}</small></section>
+              <section className="depth-plan"><span>目标水层</span><strong>{targetDepth}</strong><div><i /><b /></div><small>抛投前设置；落水后自动追踪估计深度</small></section>
+              <section><span>拟饵钓组</span><strong>{isW5Candidate ? activeRoute.presentation.lure : `${activeTackle.rod} · ${activeTackle.bait}`}</strong><small>{isW5Candidate ? activeRoute.presentation.workLayer : `${activeTackle.method} · ${data.layer_labels[env.methodLayer]}方案`}</small></section>
+              <section className="technique-plan"><span>控饵手法</span><strong>{controlTechnique}</strong><small><RefreshCw size={13} />自动循环 · 沿当前落点直线回收</small></section>
+              <section className="risk-plan"><span>主要风险</span><strong>{hotspot.risk ?? "水流轻微横偏"}</strong><small>水流只造成轻微偏移，不改变本点重复试验。</small></section>
+              <div className="plan-variation">
+                <span>{isW5Candidate ? "路线" : "策略"}</span>
+                {isW5Candidate ? (
+                  <div>{W5_ROUTES.map((route) => <button type="button" key={route.id} className={activeRoute.id === route.id ? "active" : ""} onClick={() => chooseRoute(route)}>{route.label}</button>)}</div>
+                ) : (
+                  <div>{STRATEGIES.map((strategy) => <button type="button" key={strategy} className={player.activeStrategy === strategy ? "active" : ""} onClick={() => updatePlayer((state) => updateVenuePlan(selectStrategy(data, state, strategy), venue, { strategy }))}>{strategy}</button>)}</div>
+                )}
+              </div>
+              <footer>
+                <small>本竿 {consumption.gold + consumption.ticket_cost} 金币 · {consumption.stamina} 体力</small>
+                <button type="button" className="water-primary" onClick={beginCast}><Target size={19} />确认落点并抛投</button>
+              </footer>
+            </aside>
+          )}
+
+          {journeyStage === "spot" && (
+            <button type="button" className="fish-evidence-handle" onClick={() => setFishEvidenceOpen(true)} aria-expanded={fishEvidenceOpen}><Fish size={17} /><span>鱼情</span><ChevronRight size={14} /></button>
+          )}
+          {journeyStage === "spot" && fishEvidenceOpen && (
+            <aside className="fish-evidence-drawer" aria-label="当前鱼情与天气证据">
+              <header><div><p>LIVE EVIDENCE</p><h3>鱼情与天气</h3></div><button type="button" onClick={() => setFishEvidenceOpen(false)} aria-label="关闭鱼情面板"><X size={17} /></button></header>
+              <section className="evidence-weather"><WeatherItem icon={venueProfile.weather === "雨" ? <CloudRain size={20} /> : <CloudSun size={20} />} label={venueProfile.weather} value="24°C" /><WeatherItem icon={<Thermometer size={20} />} label="水温" value={venueProfile.temperature} /></section>
+              <p>{venueProfile.advice}</p>
+              <div className="evidence-catches">{LIVE_CATCHES[venue].map((record) => <CatchCard key={record.id} record={record} />)}</div>
+              <small>鱼情用于换点判断；保持当前点时无需持续展开。</small>
+            </aside>
+          )}
+          </div>
+
           {journeyStage === "browse" ? (
             <section className="catch-journal" aria-label="本场实时渔获">
               <div className="catch-heading"><div><p>{isW5Candidate ? "EVIDENCE SAMPLE" : "LIVE CATCH LOG"}</p><h3>{isW5Candidate ? "第二水域候选样本" : "本场实时渔获"}</h3></div><span><Radio size={14} />{isW5Candidate ? "不构成固定热点答案" : "每 2 分钟更新"}</span></div>
@@ -1737,39 +1856,18 @@ export function GameMode() {
                 <button type="button" className="water-primary" onClick={handleResumeAction} disabled={!venueAccessible}><Target size={20} />{venueAccessible ? resumeDecision?.label ?? "进入钓场" : `Lv.${venueProfile.requiredLevel} 后进入`}</button>
               </div>
             </section>
-          ) : (
-            <section className={`spot-decision ${isW5Candidate ? "w5-decision" : ""}`}>
-              <div className="spot-summary">
-                <span className="spot-index">0{hotspotIndex + 1}</span>
-                <div>
-                  <p>{isW5Candidate ? `${data.layer_labels[hotspot.layer]} · ${hotspot.label}` : `${data.layer_labels[hotspot.layer]} · 鱼口 ${hotspot.bite}%`}</p>
-                  <h3>{hotspot.name}</h3>
-                  <small>{hotspot.note}</small>
-                  {isW5Candidate && <span className="spot-evidence">证据：{hotspot.evidence}<b>风险：{hotspot.risk}</b></span>}
-                </div>
-              </div>
-              <div className="spot-fish"><span>{isW5Candidate ? "内容角色" : "近期目标鱼"}</span><div>{isW5Candidate ? <><strong>熟悉鱼基线</strong><strong>普通黑鲈候选</strong></> : predictedFish.map((item) => <strong key={item.fish.name}>{item.fish.name}</strong>)}</div></div>
-              {isW5Candidate ? (
-                <div className="strategy-control w5-route-control">
-                  <span>路线选择 · 推荐开阔边缘</span>
-                  <div>{W5_ROUTES.map((route) => <button type="button" key={route.id} className={activeRoute.id === route.id ? "active" : ""} onClick={() => chooseRoute(route)} aria-pressed={activeRoute.id === route.id}>{route.label}</button>)}</div>
-                  <small>{activeRoute.result} · {activeRoute.tradeoff}</small>
-                </div>
-              ) : (
-                <div className="strategy-control"><span>作战策略</span><div>{STRATEGIES.map((strategy) => <button type="button" key={strategy} className={player.activeStrategy === strategy ? "active" : ""} onClick={() => updatePlayer((state) => updateVenuePlan(selectStrategy(data, state, strategy), venue, { strategy }))}>{strategy}</button>)}</div></div>
-              )}
-              {isW5Candidate && (
-                <div className="w5-presentation-readout" aria-label="当前拟饵呈现计划">
-                  <span>本次只验证：{activeRoute.presentation.mainVariable}</span>
-                  <strong>{activeRoute.presentation.lure} · {activeRoute.presentation.workLayer}</strong>
-                  <small>{activeRoute.presentation.retrieve} · {activeRoute.presentation.pause}</small>
-                  <small>{activeRoute.presentation.path}</small>
-                </div>
-              )}
-              <div className="cast-readout"><span>{isW5Candidate ? "候选试投成本" : "本竿消耗"}</span><strong>{consumption.gold + consumption.ticket_cost} 金币 · {consumption.stamina} 体力</strong><small>{isW5Candidate ? `${activeRoute.label} · 正式 W5 数值未激活` : `${activeTackle.method} · ${data.layer_labels[env.methodLayer]}`}</small></div>
-              <button type="button" className="water-primary" onClick={beginCast} disabled={phase !== "planning"}><Target size={19} />{isW5Candidate ? "按当前路线试投" : "抛向这里"}</button>
+          ) : castIsLive ? (
+            <section className="live-control-bar" aria-label="落水后的控饵状态">
+              <div><span>目标水层</span><strong>{targetDepth}</strong></div>
+              <div><span>估计深度</span><strong>{estimatedDepth}</strong></div>
+              <div><span>当前手法</span><strong>{controlTechnique}</strong></div>
+              <div><span>自动控饵</span><strong>{manualControl ? "人工接管" : "自动循环"}</strong></div>
+              <div className="live-coverage"><span>覆盖进度</span><strong>{castCoverage}%</strong><i><b style={{ width: `${castCoverage}%` }} /></i></div>
+              <div className="live-risk"><span>当前风险</span><strong>{hotspot.risk ?? "水流轻微横偏"}</strong></div>
+              <button type="button" className="manual-button" onClick={interveneManually}><Hand size={18} />{manualControl ? "保存并恢复方案" : "人工介入"}</button>
+              <button type="button" className="review-button" onClick={pauseAndReviewPlan}><CircleDot size={17} />暂停并查看方案</button>
             </section>
-          )}
+          ) : null}
 
           {notice && <div className="water-notice" role="status">{notice}<button type="button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={15} /></button></div>}
         </section>
