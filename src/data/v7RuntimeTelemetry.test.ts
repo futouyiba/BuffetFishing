@@ -190,7 +190,7 @@ async function persistPackages(state: PlayerState, packages: Array<NonNullable<R
   for (const record of packages) {
     next = appendV7RuntimeSessionTelemetryPackage(next, record);
     const upload = createV7RuntimeTelemetryUploadEnvelope(next, record.packageId, "2026-07-21T11:00:00.000Z").envelope!;
-    const posted = await postV7RuntimeTelemetryUpload(upload, "https://telemetry.example.test/v1/observations", next.currentDay, async () => ({ ok: true, status: 202, json: async () => ({ accepted: true }) }));
+    const posted = await postV7RuntimeTelemetryUpload(upload, "https://telemetry.example.test/v1/observations", next.currentDay, async () => ({ ok: true, status: 202, json: async () => ({ accepted: true }) }), "2026-07-21T11:00:30.000Z");
     next = appendV7RuntimeTelemetryUploadAttempt(next, posted.attempt);
     const ingest = {
       schemaVersion: 1 as const,
