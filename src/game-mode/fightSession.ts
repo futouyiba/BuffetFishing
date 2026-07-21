@@ -1,16 +1,23 @@
-import type { CaughtFish, VenueRouteId } from "../domain/types";
+import type { CaughtFish, V7FormalSessionConfigSnapshot, VenueRouteId, W5LureId } from "../domain/types";
 import type { FightFailureCause, FightOutcome, FightPrimaryRisk, FightRiskProfile } from "../fight-lab/types";
+import type { V7RuntimeView } from "../domain/v7RuntimeView";
 
 const PENDING_KEY = "fg-adventure-pending-fight";
 const RESULT_KEY = "fg-adventure-fight-result";
 
 export interface PendingFightSession {
   fish: CaughtFish;
+  sessionId?: string;
+  sessionStartedAt?: string;
+  runtimeConfigSnapshot?: V7FormalSessionConfigSnapshot;
+  runtimeView?: V7RuntimeView;
   venue: number;
   venueName?: string;
   pointName: string;
+  pointId?: string;
   routeId?: VenueRouteId;
   routeLabel?: string;
+  lureId?: W5LureId;
   ecologyRevision?: string;
   ecologyPhase?: string;
   tackleId?: string;

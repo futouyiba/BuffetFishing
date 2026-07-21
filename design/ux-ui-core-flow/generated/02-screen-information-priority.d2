@@ -1,0 +1,59 @@
+direction: down
+vars: {
+  d2-config: { sketch: false }
+}
+
+title: "四个关键决策面｜P0 首屏、P1 展开、P2 调试分层" { style.fill: "#FFF0D6"; style.stroke: "#B35A00"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+
+questions: "每屏只回答一个问题" {
+  direction: right
+  style.fill: "#FFF0D6"; style.stroke: "#B35A00"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933"
+  qmap: "这里值得钓吗？" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  qplan: "这次要验证什么？" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  qfight: "现在最大风险是什么？" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  qsettle: "什么首先决定了结果？" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+p0: "P0｜普通玩家首屏" {
+  direction: right
+  style.fill: "#E8F0FC"; style.stroke: "#2F5F98"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933"
+  map: "钓场情报\n天气 · 主地图层 · 公共渔获 · 目标匹配 · 主要风险" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  plan: "当前计划\n目标 · 点位/水层 · 饵/钓组 · 策略 · 成本/时长" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  fight: "搏鱼 HUD\n主风险+动作 · 张力 · 钩牢 · STA · 泄力 · 线量" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  settle: "结算\n揭晓/失败类型 · 首个不可逆事件 · 主因 · 下一步" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+p1: "P1｜主动展开的解释层" {
+  direction: right
+  style.fill: "#F4F7FA"; style.stroke: "#6E7C8C"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"
+  map: "记录新鲜度 · 样本偏差 · 支持/反对证据" { style.fill: "#EAF5F4"; style.stroke: "#2F7773"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  plan: "钓组短板 · 方案替代 · 来源更新时间" { style.fill: "#EAF5F4"; style.stroke: "#2F7773"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  fight: "部件风险 · 空间事件 · 行为预兆" { style.fill: "#EAF5F4"; style.stroke: "#2F7773"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  settle: "最多两个贡献因素 · 价值分账 · 保留证据" { style.fill: "#EAF5F4"; style.stroke: "#2F7773"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+p2: "P2｜实验室/开发调试，不进入玩家 HUD" {
+  direction: right
+  style.fill: "#F6F3F8"; style.stroke: "#7B6585"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5
+  map: "生态 revision · 原始图层权重" { style.fill: "#F6F3F8"; style.stroke: "#7B6585"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+  plan: "字段 provenance · source_gap" { style.fill: "#F6F3F8"; style.stroke: "#7B6585"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+  fight: "XPBD 节点 · 原始力/矩 · AI 状态" { style.fill: "#F6F3F8"; style.stroke: "#7B6585"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+  settle: "完整事件日志 · 原因码时间线" { style.fill: "#F6F3F8"; style.stroke: "#7B6585"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+}
+
+rule: "同一事实投影到不同层级\nUI 不在各页面重新计算结论" { style.fill: "#FFF4F2"; style.stroke: "#B14A3C"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+
+title -> questions { style.opacity: 0 }
+questions.qmap -> p0.map: "限定内容" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+questions.qplan -> p0.plan: "限定内容" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+questions.qfight -> p0.fight: "限定内容" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+questions.qsettle -> p0.settle: "限定内容" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+p0.map -> p1.map: "展开" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+p0.plan -> p1.plan: "展开" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+p0.fight -> p1.fight: "展开" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+p0.settle -> p1.settle: "展开" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+p1.map -> p2.map: "调试隔离" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+p1.plan -> p2.plan: "调试隔离" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+p1.fight -> p2.fight: "调试隔离" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+p1.settle -> p2.settle: "调试隔离" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+rule -> p0: "统一 ViewModel" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }

@@ -9,6 +9,7 @@ import {
   CloudSun,
   Coins,
   Crosshair,
+  Download,
   Fish,
   Gauge,
   Home,
@@ -31,6 +32,8 @@ import {
   Zap
 } from "lucide-react";
 import { loadFishingData } from "../data/loadFishingData";
+import { getV7FormalContentAdjudicationStatus } from "../data/v7FormalContentAdjudication";
+import { getV7FormalContentSourceAudit } from "../data/v7FormalContentManifest";
 import {
   addLog,
   abandonExpertOrder,
@@ -41,34 +44,76 @@ import {
   getConsumption,
   getCreelSaleSummary,
   getEnvironmentSummary,
+  getEffectiveRepairPrice,
   getFishProtectionReasons,
   getMarketOrderEligibility,
   getMarketOrderReachability,
+  getTacklePrice,
   getWeightedFishCandidates,
   hookFish,
   deliverMarketOrder,
   replaceMarketOrder,
+  repairTackle,
   sellAllAvailableFish,
   toggleFishLock,
   toggleFishProtectionRelease,
   selectStrategy
 } from "../domain/engine";
 import { loadSavedState, saveState } from "../domain/storage";
-import type { CaughtFish, FishingData, MarketTask, PlayerState, Strategy, TackleSet, VenuePlan, VenueRouteId, WaterLayer, WeatherType } from "../domain/types";
+import { getV7RuntimeView } from "../domain/v7RuntimeView";
+import {
+  applyV7RuntimeTelemetryUploadResult,
+  createV7RuntimeTelemetryUploadEnvelope,
+  getV7RuntimeTelemetryAggregateStatus,
+  getV7RuntimeTelemetryEndpointStatus,
+  getV7RuntimeTelemetryOutboxStatus,
+  importV7RuntimeTelemetryAggregate,
+  postV7RuntimeTelemetryUpload
+} from "../data/v7RuntimeTelemetry";
+import { fetchV7RuntimeTelemetrySync } from "../data/v7RuntimeTelemetrySync";
+import type { CaughtFish, FishingData, InitialLoopDirection, MarketTask, MigrationMainVariable, PlayerState, ProofReviewKind, RecoveryDecisionAction, Strategy, TackleSet, V7PlayerStudyQuestionnaire, V7PlayerStudySubmissionRecord, VenuePlan, VenueRouteId, W5LureId, WaterLayer, WeatherType } from "../domain/types";
 import { consumeFightResult, savePendingFight } from "./fightSession";
 import type { FightRiskProfile } from "../fight-lab/types";
 import {
   activateVenuePlan,
   addActivity,
   buyEntryTicket,
+  chooseInitialLoopDirection,
   evaluateVenueResume,
+  executeInitialLoopAction,
+  getInitialLoopAuditStatus,
+  getInitialLoopActionOptions,
+  getLatestProofSubmission,
+  getLatestV7PlayerStudySubmission,
+  getProofSubmissionEligibility,
   getTackleBudgetSnapshot,
   getSecondVenueProofStatus,
+  getV7ContentAuditStatus,
+  getV7FormalCalibrationEvidenceAudit,
+  getV7FormalCalibrationSelectionAudit,
+  getV7FormalConfigReleaseAudit,
+  getV7FormalDeploymentAudit,
+  getV7FormalRuntimeConfigAudit,
+  getV7FormalRuntimeMaterializationAudit,
+  getV7IndependentStudyStatus,
+  getV7PlayerStudyEligibility,
   getVenuePlan,
+  initialLoopDirectionLabel,
   normalizeAdventureState,
+  importV7FormalDeploymentReceipt,
   payVenueEntry,
   resolveW5Presentation,
   resolveW5StrikeFeedback,
+  replenishW5Lure,
+  recordTacklePlanReturn,
+  requestProofReview,
+  recordW5RecoveryDecision,
+  saveMigrationComparison,
+  saveRouteReflection,
+  serializeV7PlayerStudySubmission,
+  startRuntimeBoundRouteSession,
+  submitProofForExternalReview,
+  submitV7PlayerStudyPackage,
   settleAdventureFight,
   W5_STRIKE_WINDOW_MS,
   type AdventureSettlement,
@@ -121,6 +166,7 @@ interface RouteProfile {
   strategy: Strategy;
   result: string;
   tradeoff: string;
+  lureId?: W5LureId;
   presentation: {
     lure: string;
     workLayer: string;
@@ -177,11 +223,11 @@ export const W5_ROUTES: RouteProfile[] = [
     presentation: { lure: "传统饵为主 · 小型软虫试探", workLayer: "中下层", retrieve: "慢速短程", pause: "每段停 2 拍", path: "A 区熟悉结构外侧", mainVariable: "是否加入一次软虫试探" }
   },
   {
-    id: "open-lure", label: "开阔边缘路亚", strategy: "稳健", result: "标准搜索推进", tradeoff: "搜索与拟饵成本中等",
+    id: "open-lure", label: "开阔边缘路亚", strategy: "稳健", result: "标准搜索推进", tradeoff: "搜索与拟饵成本中等", lureId: "w5-open-candidate",
     presentation: { lure: "悬浮米诺", workLayer: "中上层", retrieve: "匀速两段 + 轻抽", pause: "转折停 1 拍", path: "A/B 开阔边缘扇形覆盖", mainVariable: "回收节奏" }
   },
   {
-    id: "cover-attack", label: "遮蔽物猛攻", strategy: "猛攻", result: "高尾部身份", tradeoff: "挂底、磨线与空窗更高",
+    id: "cover-attack", label: "遮蔽物猛攻", strategy: "猛攻", result: "高尾部身份", tradeoff: "挂底、磨线与空窗更高", lureId: "w5-cover-candidate",
     presentation: { lure: "防挂软虫", workLayer: "结构边缘中层", retrieve: "短抽慢收", pause: "过木前停 1 拍", path: "B 区沉木外缘平行通过", mainVariable: "经过结构的路径" }
   }
 ];
@@ -353,6 +399,8 @@ const LIVE_CATCHES: Record<number, CatchRecord[]> = {
   ]
 };
 
+const V7_RUNTIME_TELEMETRY_ENDPOINT = import.meta.env.VITE_V7_RUNTIME_TELEMETRY_ENDPOINT;
+
 export function GameMode() {
   const [data, setData] = useState<FishingData | null>(null);
   const [player, setPlayer] = useState<PlayerState | null>(null);
@@ -375,6 +423,14 @@ export function GameMode() {
   const waitingTimerRef = useRef<number | null>(null);
   const presentationTimersRef = useRef<number[]>([]);
   const biteStartedAtRef = useRef<number | null>(null);
+  const telemetryOutboxRunningRef = useRef(false);
+  const telemetryOutboxTimerRef = useRef<number | null>(null);
+  const [telemetryOutboxTick, setTelemetryOutboxTick] = useState(0);
+  const telemetrySyncRunningRef = useRef(false);
+  const telemetrySyncTimerRef = useRef<number | null>(null);
+  const telemetrySyncLastRequestRef = useRef<{ key: string; at: number } | null>(null);
+  const [telemetrySyncTick, setTelemetrySyncTick] = useState(0);
+  const [telemetrySyncIssue, setTelemetrySyncIssue] = useState<string | null>(null);
   const [w5Presentation, setW5Presentation] = useState<W5PresentationSession>({
     stage: "idle",
     coverage: 0,
@@ -426,6 +482,94 @@ export function GameMode() {
     if (player) saveState(player);
   }, [player]);
 
+  useEffect(() => {
+    if (!player || telemetryOutboxRunningRef.current) return;
+    if (telemetryOutboxTimerRef.current !== null) {
+      window.clearTimeout(telemetryOutboxTimerRef.current);
+      telemetryOutboxTimerRef.current = null;
+    }
+    const now = new Date().toISOString();
+    const status = getV7RuntimeTelemetryOutboxStatus(player, V7_RUNTIME_TELEMETRY_ENDPOINT, now);
+    if (status.stage === "ready" && status.duePackageIds[0]) {
+      const prepared = createV7RuntimeTelemetryUploadEnvelope(player, status.duePackageIds[0], now);
+      const endpoint = getV7RuntimeTelemetryEndpointStatus(V7_RUNTIME_TELEMETRY_ENDPOINT);
+      if (!prepared.envelope || !endpoint.endpointRef) return;
+      telemetryOutboxRunningRef.current = true;
+      void postV7RuntimeTelemetryUpload(prepared.envelope, endpoint.endpointRef, player.currentDay, fetch, now)
+        .then((result) => setPlayer((current) => current ? applyV7RuntimeTelemetryUploadResult(current, result).state : current))
+        .finally(() => {
+          telemetryOutboxRunningRef.current = false;
+          setTelemetryOutboxTick((value) => value + 1);
+        });
+      return;
+    }
+    if (status.nextAttemptAt) {
+      const delay = Math.max(250, Math.min(60_000, Date.parse(status.nextAttemptAt) - Date.now()));
+      telemetryOutboxTimerRef.current = window.setTimeout(() => setTelemetryOutboxTick((value) => value + 1), delay);
+    }
+    return () => {
+      if (telemetryOutboxTimerRef.current !== null) window.clearTimeout(telemetryOutboxTimerRef.current);
+      telemetryOutboxTimerRef.current = null;
+    };
+  }, [player, telemetryOutboxTick]);
+
+  useEffect(() => {
+    if (!data || !player || telemetrySyncRunningRef.current) return;
+    if (telemetrySyncTimerRef.current !== null) {
+      window.clearTimeout(telemetrySyncTimerRef.current);
+      telemetrySyncTimerRef.current = null;
+    }
+    const endpoint = getV7RuntimeTelemetryEndpointStatus(V7_RUNTIME_TELEMETRY_ENDPOINT);
+    const telemetry = getV7RuntimeTelemetryAggregateStatus(player);
+    const latestPackage = [...player.v7RuntimeTelemetryPackages].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))[0] ?? null;
+    if (endpoint.stage !== "endpoint-ready" || !endpoint.endpointRef || !latestPackage || telemetry.persistedPackageCount < 3) return;
+    const release = getV7FormalConfigReleaseAudit(data, player);
+    const deployment = getV7FormalDeploymentAudit(data, player);
+    const needsAggregate = telemetry.stage === "awaiting-trusted-aggregate";
+    const needsDeployment = Boolean(
+      telemetry.latestResult
+      && (telemetry.stage === "monitoring-clear" || telemetry.stage === "hold-required")
+      && release.stage === "signed-release-recorded"
+      && deployment.latestReceipt?.receiptId === latestPackage.deploymentReceiptId
+    );
+    if (!needsAggregate && !needsDeployment) return;
+    const knownAggregateResultIds = player.v7RuntimeTelemetryAggregateResults.map((record) => record.resultId);
+    const knownDeploymentReceiptIds = player.v7FormalDeploymentReceipts.map((record) => record.receiptId);
+    const requestKey = [latestPackage.releaseId, latestPackage.deploymentReceiptId, latestPackage.rolloutStageId, ...knownAggregateResultIds.sort(), ...knownDeploymentReceiptIds.sort()].join("|");
+    const lastRequest = telemetrySyncLastRequestRef.current;
+    const elapsed = lastRequest?.key === requestKey ? Date.now() - lastRequest.at : Number.POSITIVE_INFINITY;
+    if (elapsed < 5_000) {
+      telemetrySyncTimerRef.current = window.setTimeout(() => setTelemetrySyncTick((value) => value + 1), Math.max(250, 5_000 - elapsed));
+      return;
+    }
+    telemetrySyncLastRequestRef.current = { key: requestKey, at: Date.now() };
+    telemetrySyncRunningRef.current = true;
+    void fetchV7RuntimeTelemetrySync(endpoint.endpointRef, latestPackage, knownAggregateResultIds, knownDeploymentReceiptIds)
+      .then((result) => {
+        setTelemetrySyncIssue(result.issue);
+        if (!result.wire) return;
+        setPlayer((current) => {
+          if (!current) return current;
+          let next = current;
+          if (result.wire?.aggregate) {
+            next = importV7RuntimeTelemetryAggregate(next, result.wire.aggregate.envelope, result.wire.aggregate.attestation).state;
+          }
+          if (result.wire?.deployment) {
+            next = importV7FormalDeploymentReceipt(data, next, result.wire.deployment.envelope, result.wire.deployment.attestation);
+          }
+          return next;
+        });
+        if (!result.wire.aggregate && !result.wire.deployment) {
+          telemetrySyncTimerRef.current = window.setTimeout(() => setTelemetrySyncTick((value) => value + 1), 5_000);
+        }
+      })
+      .finally(() => { telemetrySyncRunningRef.current = false; });
+    return () => {
+      if (telemetrySyncTimerRef.current !== null) window.clearTimeout(telemetrySyncTimerRef.current);
+      telemetrySyncTimerRef.current = null;
+    };
+  }, [data, player, telemetrySyncTick]);
+
   const venueProfile = VENUES[venue - 1] ?? VENUES[0];
   const venueHotspots = hotspotsForVenue(venue);
   const isW5Candidate = venueProfile.contentMode === "w5-candidate";
@@ -461,9 +605,12 @@ export function GameMode() {
         blockedReason: recoveryBlock
       })
     : null;
-  const currentGoal = isW5Candidate
-    ? "迁移旧知识，并证明一条可持续路线"
-    : "结合环境与渔获证据，完成当前水域计划";
+  const latestLoopDirection = player?.initialLoopDirectionChoices?.[0] ?? null;
+  const currentGoal = latestLoopDirection
+    ? `自主方向 · ${initialLoopDirectionLabel(latestLoopDirection.direction)}`
+    : isW5Candidate
+      ? "迁移旧知识，并证明一条可持续路线"
+      : "结合环境与渔获证据，完成当前水域计划";
 
   useEffect(() => {
     for (const timer of presentationTimersRef.current) window.clearTimeout(timer);
@@ -508,6 +655,16 @@ export function GameMode() {
       lurePresentation: isW5Candidate ? activeRoute.presentation : null,
       primaryPage,
       resources: { gold: player.gold, tickets: player.tickets, stamina: player.stamina },
+      activeRouteSession: player.activeRouteSession ?? null,
+      latestSessionConfigSnapshot: player.sessionEvidence.find((record) => record.runtimeConfigSnapshot)?.runtimeConfigSnapshot
+        ?? player.activeRouteSession?.runtimeConfigSnapshot
+        ?? null,
+      v7RuntimeConsumerView: (() => {
+        const view = getV7RuntimeView(player);
+        return { appliedSource: view.appliedSource, configRevision: view.configRevision, artifactId: view.artifactId, valuesLoaded: Boolean(view.values), integrityIssue: view.integrityIssue };
+      })(),
+      w5LureInventory: player.w5LureInventory,
+      w5LureTeachingProtectionUsed: player.w5LureTeachingProtectionUsed,
       currentGoal,
       resume: resumeDecision,
       tacklePurchase: purchaseCandidate ? {
@@ -520,7 +677,11 @@ export function GameMode() {
         title: settlement.title,
         primaryCause: settlement.primaryCause ?? null,
         primaryContribution: settlement.primaryContribution,
-        nextAction: settlement.operationAdvice
+        nextAction: settlement.operationAdvice,
+        lureLossCost: settlement.recovery
+          ? player.sessionEvidence.find((record) => record.id === settlement.recovery?.sourceEvidenceId)?.lureLossCost ?? 0
+          : 0,
+        recovery: settlement.recovery ?? null
       } : null,
       creelSale: creelSaleOpen && creelSaleSummary ? {
         saleableCount: creelSaleSummary.saleable.length,
@@ -588,6 +749,233 @@ export function GameMode() {
         nextAction: record.nextAction
       })) : null,
       secondVenueProof: primaryPage === "career" ? getSecondVenueProofStatus(player) : null,
+      initialLoopAudit: primaryPage === "career" || primaryPage === "camp" ? getInitialLoopAuditStatus(data, player) : null,
+      initialLoopActions: primaryPage === "camp" ? getInitialLoopActionOptions(data, player) : null,
+      initialLoopActionReceipts: player.initialLoopActionReceipts,
+      initialLoopAdjudications: player.initialLoopAdjudications,
+      v7ContentAudit: primaryPage === "career" ? getV7ContentAuditStatus(data, player) : null,
+      v7FormalContentSources: primaryPage === "career" ? getV7FormalContentSourceAudit(data) : null,
+      v7FormalContentDecisions: primaryPage === "career" ? (() => {
+        const status = getV7FormalContentAdjudicationStatus(player.v7FormalContentAdjudications);
+        return {
+          stage: status.stage,
+          validationStatus: status.validationStatus,
+          manifestVersion: status.manifestVersion,
+          manifestFingerprint: status.manifestFingerprint,
+          candidateBindingsRemain: status.candidateBindingsRemain,
+          counts: status.counts,
+          summary: status.summary,
+          decisions: status.decisions.map((decision) => ({
+            kind: decision.kind,
+            label: decision.label,
+            state: decision.state,
+            conflictIds: decision.conflictIds,
+            affectedFieldIds: decision.affectedFieldIds,
+            latestResult: decision.latestResult ? {
+              resultId: decision.latestResult.resultId,
+              authorityName: decision.latestResult.authorityName,
+              verdict: decision.latestResult.verdict,
+              approvalRef: decision.latestResult.approvalRef,
+              effectiveVersion: decision.latestResult.effectiveVersion
+            } : null,
+            issue: decision.issue
+          }))
+        };
+      })() : null,
+      v7FormalCalibrationSelection: primaryPage === "career" ? (() => {
+        const status = getV7FormalCalibrationSelectionAudit(data, player);
+        return {
+          stage: status.stage,
+          selectionState: status.selectionState,
+          validationStatus: status.validationStatus,
+          eligibleCandidateFields: status.eligibleCandidateFields,
+          selectedFields: status.selectedFields,
+          manifestCandidateBindingsRemain: status.manifestCandidateBindingsRemain,
+          decisionBindingsReady: status.decisionContext.ready,
+          latestSelection: status.latestSelection ? {
+            selectionId: status.latestSelection.selectionId,
+            authorityName: status.latestSelection.authorityName,
+            calibrationVersion: status.latestSelection.calibrationVersion,
+            fieldCount: status.latestSelection.fieldSelections.length,
+            standardSessionCount: status.latestSelection.evidenceSnapshot.standardSessionEvidenceIds.length
+          } : null,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7FormalCalibrationEvidence: primaryPage === "career" ? (() => {
+        const status = getV7FormalCalibrationEvidenceAudit(data, player);
+        return {
+          stage: status.stage,
+          validationStatus: status.validationStatus,
+          selectedFields: status.selectedFields.length,
+          evidencedFields: status.evidencedFields.length,
+          reviewedFields: status.independentlyReviewedFields.length,
+          latestReviewVerdict: status.latestReview?.verdict ?? null,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7FormalConfigRelease: primaryPage === "career" ? (() => {
+        const status = getV7FormalConfigReleaseAudit(data, player);
+        return {
+          stage: status.stage,
+          activationStatus: status.activationStatus,
+          validationStatus: status.validationStatus,
+          formalReadyPackages: status.formalReadyPackages,
+          formalRequiredPackages: status.formalRequiredPackages,
+          selectedFields: status.selectedFields.length,
+          releasableFields: status.releasableFields.length,
+          releasedFields: status.releasedFields.length,
+          latestRelease: status.latestRelease ? {
+            releaseId: status.latestRelease.releaseId,
+            releaseVersion: status.latestRelease.releaseVersion,
+            effectiveVersion: status.latestRelease.effectiveVersion,
+            fieldCount: status.latestRelease.fieldBindings.length,
+            rolloutStages: status.latestRelease.rolloutPlan.stages.length
+          } : null,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7FormalDeployment: primaryPage === "career" ? (() => {
+        const status = getV7FormalDeploymentAudit(data, player);
+        return {
+          stage: status.stage,
+          activationStatus: status.activationStatus,
+          validationStatus: status.validationStatus,
+          completedStages: status.completedStages,
+          totalStages: status.totalStages,
+          activeAudiencePercent: status.activeAudiencePercent,
+          activeFields: status.activeFields.length,
+          triggeredStopConditionIds: status.triggeredStopConditionIds,
+          latestReceipt: status.latestReceipt ? {
+            receiptId: status.latestReceipt.receiptId,
+            rolloutStageId: status.latestReceipt.rolloutStageId,
+            audiencePercent: status.latestReceipt.audiencePercent,
+            outcome: status.latestReceipt.outcome,
+            deploymentRevision: status.latestReceipt.deploymentRevision
+          } : null,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7FormalRuntimeConfig: primaryPage === "career" ? (() => {
+        const status = getV7FormalRuntimeConfigAudit(data, player);
+        return {
+          stage: status.stage,
+          readAuthorization: status.readAuthorization,
+          audienceState: status.audienceState,
+          activeAudiencePercent: status.activeAudiencePercent,
+          configSource: status.provenance.source,
+          configRevision: status.provenance.configRevision,
+          configArtifactRef: status.provenance.configArtifactRef,
+          releaseId: status.provenance.releaseId,
+          deploymentReceiptId: status.provenance.deploymentReceiptId,
+          audienceAssignmentId: status.provenance.audienceAssignmentId,
+          activeFieldRevisions: status.provenance.fieldRevisions.length,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7FormalRuntimeMaterialization: primaryPage === "career" ? (() => {
+        const status = getV7FormalRuntimeMaterializationAudit(data, player);
+        return {
+          stage: status.stage,
+          requestedSource: status.requestedSource,
+          appliedSource: status.appliedSource,
+          artifactId: status.artifact?.artifactId ?? null,
+          artifactFingerprint: status.artifactFingerprint,
+          materializedFieldCount: status.values ? 6 : 0,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7RuntimeTelemetry: primaryPage === "career" ? (() => {
+        const status = getV7RuntimeTelemetryAggregateStatus(player);
+        const outbox = getV7RuntimeTelemetryOutboxStatus(player, V7_RUNTIME_TELEMETRY_ENDPOINT);
+        return {
+          stage: status.stage,
+          clientObservationPackages: status.packageCount,
+          uploadAttempts: player.v7RuntimeTelemetryUploadAttempts.length,
+          dispatchedPackages: new Set(player.v7RuntimeTelemetryUploadAttempts.filter((record) => record.outcome === "dispatched").map((record) => record.packageId)).size,
+          trustedPersistedPackages: status.persistedPackageCount,
+          ingestReceipts: player.v7RuntimeTelemetryIngestReceipts.length,
+          outbox: {
+            stage: outbox.stage,
+            endpointHost: outbox.endpointHost,
+            pendingPackages: outbox.pendingPackageCount,
+            duePackages: outbox.duePackageIds.length,
+            rejectedPackages: outbox.rejectedPackageCount,
+            exhaustedPackages: outbox.exhaustedPackageCount,
+            nextAttemptAt: outbox.nextAttemptAt,
+            summary: outbox.summary
+          },
+          trustedSync: {
+            aggregateResults: player.v7RuntimeTelemetryAggregateResults.length,
+            deploymentReceipts: player.v7FormalDeploymentReceipts.length,
+            issue: telemetrySyncIssue
+          },
+          trustedStopConditionCoverage: status.coveredStopConditionCount,
+          verdict: status.latestResult?.verdict ?? null,
+          resultId: status.latestResult?.resultId ?? null,
+          issue: status.issue,
+          summary: status.summary
+        };
+      })() : null,
+      v7PlayerStudy: primaryPage === "career" ? {
+        eligibility: getV7PlayerStudyEligibility(data, player),
+        independentStudy: (() => {
+          const status = getV7IndependentStudyStatus(player);
+          return {
+            stage: status.stage,
+            triggeredStopConditionIds: status.triggeredStopConditionIds,
+            summary: status.summary,
+            latestResult: status.latestResult ? {
+              resultId: status.latestResult.resultId,
+              authorityName: status.latestResult.authorityName,
+              preregistrationId: status.latestResult.preregistrationId,
+              verdict: status.latestResult.verdict,
+              sampleCount: status.latestResult.metrics.sampleCount,
+              packageFingerprints: status.latestResult.bindings.map((binding) => binding.packageFingerprint),
+              resultSummary: status.latestResult.resultSummary
+            } : null
+          };
+        })(),
+        submissions: player.v7PlayerStudySubmissions.map((record) => ({
+          id: record.id,
+          version: record.version,
+          status: record.status,
+          participantCode: record.participantCode,
+          standardSessionCount: record.snapshot.standardSessions.length,
+          riskFlags: record.selfReportedRiskFlags,
+          validationStatus: record.snapshot.audit.validationStatus,
+          packageFingerprint: record.packageFingerprint
+        }))
+      } : null,
+      sessionCostAdjustments: primaryPage === "career" ? player.sessionCostAdjustments : null,
+      proofReviews: primaryPage === "career" ? player.proofReviews : null,
+      proofSubmissions: primaryPage === "career" ? player.proofSubmissions : null,
+      recoveryDecisions: player.recoveryDecisions,
+      migrationComparisons: primaryPage === "career" ? player.migrationComparisons.map((comparison) => ({
+        id: comparison.id,
+        baselineEvidenceId: comparison.baselineEvidenceId,
+        resultEvidenceId: comparison.resultEvidenceId,
+        mainVariable: comparison.mainVariable,
+        target: comparison.target,
+        oldHypothesis: comparison.oldHypothesis,
+        adjustment: comparison.adjustment,
+        resultInterpretation: comparison.resultInterpretation,
+        createdAt: comparison.createdAt
+      })) : null,
+      routeReflections: primaryPage === "career" ? player.routeReflections.map((reflection) => ({
+        routeId: reflection.routeId,
+        benefit: reflection.benefit,
+        risk: reflection.risk,
+        suitableTarget: reflection.suitableTarget,
+        nextDirection: reflection.nextDirection,
+        createdAt: reflection.createdAt
+      })) : null,
       hotspot: hotspot.name,
       spotEvidence: hotspot.evidence ?? null,
       spotRisk: hotspot.risk ?? null,
@@ -692,14 +1080,14 @@ export function GameMode() {
   }
 
   function chooseRoute(route: RouteProfile) {
-    updatePlayer((state) => updateVenuePlan(selectStrategy(data!, state, route.strategy), venue, {
+    updatePlayer((state) => startRuntimeBoundRouteSession(data!, updateVenuePlan(selectStrategy(data!, state, route.strategy), venue, {
       strategy: route.strategy,
       routeId: route.id,
       ecologyRevision: venueProfile.ecologyRevision,
       ecologyPhase: currentEcologyPhase,
       evidenceSummary: venueProfile.evidenceSummary ?? venueProfile.advice,
       nextAction: `在${hotspot.name}验证${route.label}`
-    }));
+    }), venue, route.id));
   }
 
   function changePrimaryPage(nextPage: PrimaryPage) {
@@ -729,7 +1117,7 @@ export function GameMode() {
   }
 
   function enterVenue() {
-    if (!player || !venueAccessible) {
+    if (!player || !data || !venueAccessible) {
       setNotice(`需要 Lv.${venueProfile.requiredLevel} 才能进入 ${venueProfile.name}`);
       return;
     }
@@ -754,13 +1142,19 @@ export function GameMode() {
       evidenceSummary: venueProfile.evidenceSummary ?? venueProfile.advice,
       nextAction: `在${hotspot.name}执行${isW5Candidate ? activeRoute.label : next.activeStrategy}计划`
     });
+    next = startRuntimeBoundRouteSession(data, next, venue, getVenuePlan(next, venue).routeId, true);
     setPlayer(next);
     setNotice(null);
   }
 
   function beginCast() {
     if (!player || !data || !venueAccessible || phase !== "planning") return;
-    const hooked = hookFish(data, player, {
+    if (isW5Candidate && activeRoute.lureId && player.w5LureInventory[activeRoute.lureId].quantity <= 0) {
+      setNotice("当前路线拟饵已用尽；可在钓具页补给低成本运行候选，或切换熟悉鱼路线恢复。");
+      return;
+    }
+    const sessionState = startRuntimeBoundRouteSession(data, player, venue, activePlan?.routeId ?? "familiar");
+    const hooked = hookFish(data, sessionState, {
       waterLayer: hotspot.layer,
       qualityBonus: hotspot.qualityBonus,
       pointName: hotspot.name,
@@ -897,11 +1291,17 @@ export function GameMode() {
     saveState(player);
     savePendingFight({
       fish: hookedFish,
+      sessionId: player.activeRouteSession?.id,
+      sessionStartedAt: player.activeRouteSession?.startedAt,
+      runtimeConfigSnapshot: player.activeRouteSession?.runtimeConfigSnapshot,
+      runtimeView: getV7RuntimeView(player),
       venue,
       venueName: venueProfile.name,
       pointName: hotspot.name,
+      pointId: hotspot.id,
       routeId: activePlan?.routeId,
       routeLabel: isW5Candidate ? activeRoute.label : player.activeStrategy,
+      lureId: isW5Candidate ? activeRoute.lureId : undefined,
       ecologyRevision: activePlan?.ecologyRevision ?? venueProfile.ecologyRevision,
       ecologyPhase: activePlan?.ecologyPhase ?? currentEcologyPhase,
       tackleId: player.activeTackle,
@@ -921,6 +1321,30 @@ export function GameMode() {
     }
     setPrimaryPage("water");
     enterVenue();
+  }
+
+  function handleInitialLoopAction(direction: InitialLoopDirection) {
+    if (!data || !player) return;
+    const option = getInitialLoopActionOptions(data, player).find((candidate) => candidate.direction === direction);
+    if (!option) {
+      setNotice("当前方向动作已经变化，请回营地重新确认。");
+      return;
+    }
+    const targetProfile = option.targetVenueId ? VENUES[option.targetVenueId - 1] : null;
+    setPlayer(executeInitialLoopAction(data, player, direction, targetProfile?.weather ?? player.currentWeather));
+    setContextPanel(null);
+    setSettlement(null);
+    setHookedFish(null);
+    setPhase("planning");
+    if (option.destination === "career") {
+      setPrimaryPage("career");
+      setNotice(null);
+      return;
+    }
+    if (option.targetVenueId) setVenue(option.targetVenueId);
+    setPrimaryPage("water");
+    setJourneyStage("browse");
+    setNotice("计划已预选；请先复核场况，再显式进入钓场。");
   }
 
   function returnToSavedPlan() {
@@ -944,7 +1368,18 @@ export function GameMode() {
       evidenceSummary: activePlan?.evidenceSummary ?? venueProfile.evidenceSummary ?? venueProfile.advice,
       nextAction: `返回${hotspot.name}，验证${tackleSolution(purchaseCandidate.strategy).improvement}`
     });
-    setPlayer(next);
+    setPlayer(recordTacklePlanReturn(next, {
+      tackleId: purchaseCandidate.id,
+      tackleName: purchaseCandidate.rod,
+      purchasedNew: !wasOwned,
+      spent: wasOwned ? 0 : budget.purchasePrice,
+      remainingGold: budget.remainingGold,
+      baselineRecoveryPack: budget.baselineRecoveryPack,
+      operatingReserve: budget.operatingReserve,
+      venueId: venue,
+      pointId: hotspot.id,
+      routeId: route.id
+    }));
     setTackleReceipt({
       tackleName: purchaseCandidate.rod,
       spent: wasOwned ? 0 : budget.purchasePrice,
@@ -968,6 +1403,22 @@ export function GameMode() {
     }
     setPrimaryPage(destination);
     setJourneyStage("spot");
+  }
+
+  function chooseSettlementRecovery(action: RecoveryDecisionAction) {
+    if (!player || !settlement?.recovery) return;
+    const option = settlement.recovery.options.find((item) => item.action === action);
+    if (!option?.available) return;
+    let next = recordW5RecoveryDecision(data!, player, settlement.recovery, action);
+    const targetProfile = VENUES[option.targetVenueId - 1] ?? VENUES[0];
+    next = activateVenuePlan(next, option.targetVenueId, targetProfile.weather);
+    setPlayer(next);
+    setVenue(option.targetVenueId);
+    setSettlement(null);
+    setContextPanel(null);
+    setPrimaryPage("water");
+    setJourneyStage(action === "return-old-venue" ? "browse" : "spot");
+    setPhase("planning");
   }
 
   function confirmCreelSale() {
@@ -1001,6 +1452,14 @@ export function GameMode() {
   function abandonOrder(task: MarketTask) {
     updatePlayer((state) => abandonExpertOrder(state, task.id));
     if (selectedOrderId === task.id) setSelectedOrderId(null);
+  }
+
+  function recordMigrationComparison(input: Parameters<typeof saveMigrationComparison>[1]) {
+    updatePlayer((state) => saveMigrationComparison(state, input));
+  }
+
+  function recordRouteReflection(input: Parameters<typeof saveRouteReflection>[1]) {
+    updatePlayer((state) => saveRouteReflection(state, input));
   }
 
   return (
@@ -1328,14 +1787,24 @@ export function GameMode() {
           data={data}
           selectedTackleId={selectedTackleId}
           isW5Candidate={isW5Candidate}
+          telemetrySyncIssue={telemetrySyncIssue}
           onContinue={handleResumeAction}
           onAdjust={primaryPage === "tackle" ? returnToSavedPlan : () => changePrimaryPage("water")}
           onRecover={() => updatePlayer((state) => state.stamina < 10 ? advanceDay(data, state) : buyEntryTicket(state))}
           onSelectTackle={setSelectedTackleId}
           onRequestTackle={(tackleId) => setPurchaseCandidateId(tackleId)}
+          onRepairTackle={(tackleId) => updatePlayer((state) => repairTackle(data, state, tackleId))}
+          onReplenishLure={(lureId) => updatePlayer((state) => replenishW5Lure(state, lureId))}
+          onRequestProofReview={(kind) => updatePlayer((state) => requestProofReview(state, kind))}
+          onSubmitProof={(kind) => updatePlayer((state) => submitProofForExternalReview(state, kind))}
+          onChooseInitialLoopDirection={(direction, reason) => updatePlayer((state) => chooseInitialLoopDirection(state, direction, reason))}
+          onExecuteInitialLoopAction={handleInitialLoopAction}
           onToggleFishLock={(fishId) => updatePlayer((state) => toggleFishLock(state, fishId))}
           onToggleFishProtection={(fishId) => updatePlayer((state) => toggleFishProtectionRelease(state, fishId))}
           onOpenCreelSale={() => setCreelSaleOpen(true)}
+          onSaveMigrationComparison={recordMigrationComparison}
+          onSaveRouteReflection={recordRouteReflection}
+          onSubmitV7PlayerStudy={(questionnaire) => updatePlayer((state) => submitV7PlayerStudyPackage(data, state, questionnaire))}
         />
       )}
 
@@ -1358,6 +1827,7 @@ export function GameMode() {
           onTackle={() => closeSettlementTo("tackle")}
           onMove={() => closeSettlementTo("water")}
           onExit={() => closeSettlementTo("browse")}
+          onRecovery={chooseSettlementRecovery}
         />
       )}
 
@@ -1432,9 +1902,173 @@ function marketTaskKindLabel(task: MarketTask) {
 }
 
 function proofStageLabel(stage: ReturnType<typeof getSecondVenueProofStatus>["migration"]["stage"]) {
+  if (stage === "self-explained") return "自述已记录";
   if (stage === "runtime-candidate") return "运行候选";
   if (stage === "collecting") return "证据收集中";
   return "尚未开始";
+}
+
+function adjudicationStatusCopy(status: ReturnType<typeof getInitialLoopAuditStatus>["independentAdjudicationStatus"]) {
+  if (status === "approved") return "可信外部结果：通过";
+  if (status === "needs-more-evidence") return "可信外部结果：需要补证";
+  if (status === "rejected") return "可信外部结果：驳回";
+  if (status === "stale") return "旧裁决与当前材料不匹配";
+  if (status === "awaiting-trusted-result") return "只读导入边界已就绪，等待可信结果";
+  return "独立裁决服务尚未接入";
+}
+
+function v7RuntimeStateLabel(state: ReturnType<typeof getV7ContentAuditStatus>["coreScenarios"][number]["runtimeState"]) {
+  if (state === "candidate") return "运行候选";
+  if (state === "partial") return "部分证据";
+  return "缺少证据";
+}
+
+function v7StopStateLabel(state: ReturnType<typeof getV7ContentAuditStatus>["stopConditions"][number]["state"]) {
+  if (state === "triggered-runtime") return "运行样本触发";
+  if (state === "triggered-independent-study") return "可信群体结果触发";
+  if (state === "triggered-runtime-telemetry") return "可信运行遥测触发";
+  if (state === "not-triggered-runtime") return "当前未触发";
+  if (state === "not-triggered-independent-study") return "独立研究未触发";
+  if (state === "not-triggered-runtime-telemetry") return "可信运行遥测未触发";
+  if (state === "player-study-required") return "需玩家研究";
+  return "运行证据不足";
+}
+
+function v7RuntimeTelemetryStageLabel(stage: ReturnType<typeof getV7RuntimeTelemetryAggregateStatus>["stage"]) {
+  if (stage === "awaiting-client-observations") return "等待当前范围采样";
+  if (stage === "awaiting-upload") return "观测包待上送";
+  if (stage === "awaiting-ingest-confirmation") return "等待可信持久化确认";
+  if (stage === "awaiting-trusted-aggregate") return "等待可信聚合";
+  if (stage === "resampling-required") return "范围变化 · 必须重采样";
+  if (stage === "monitoring-clear") return "当前聚合未触发";
+  if (stage === "hold-required") return "当前聚合要求暂停";
+  return "聚合失效";
+}
+
+function v7RuntimeOutboxStageLabel(stage: ReturnType<typeof getV7RuntimeTelemetryOutboxStatus>["stage"]) {
+  if (stage === "endpoint-unconfigured") return "端点未配置";
+  if (stage === "endpoint-invalid") return "端点配置无效";
+  if (stage === "idle") return "outbox 已清空";
+  if (stage === "ready") return "等待本轮上送";
+  if (stage === "retry-scheduled") return "已安排退避重试";
+  if (stage === "awaiting-ingest-confirmation") return "等待持久化确认";
+  if (stage === "retry-exhausted") return "自动重试已用尽";
+  return "服务端明确拒绝";
+}
+
+function v7IndependentStudyLabel(stage: ReturnType<typeof getV7IndependentStudyStatus>["stage"]) {
+  if (stage === "independently-reviewed") return "玩家证据 · 独立复核完成";
+  if (stage === "needs-more-evidence") return "独立研究 · 需要补样";
+  if (stage === "stop-condition-triggered") return "可信群体结果 · 停止扩量";
+  if (stage === "stale") return "旧群体结果已过期";
+  if (stage === "awaiting-independent-result") return "等待可信群体结果";
+  return "尚无玩家样本包";
+}
+
+function v7FormalSourceStateLabel(state: ReturnType<typeof getV7FormalContentSourceAudit>["packages"][number]["sourceState"]) {
+  if (state === "field-mapped") return "字段已映射";
+  if (state === "source-identified") return "来源已识别 · 待字段映射";
+  return "正式来源缺口";
+}
+
+function v7FormalDecisionStateLabel(state: ReturnType<typeof getV7FormalContentAdjudicationStatus>["decisions"][number]["state"]) {
+  if (state === "approved") return "授权通过 · 待校准选择";
+  if (state === "needs-more-evidence") return "授权评审 · 需要补证";
+  if (state === "rejected") return "授权评审 · 已驳回";
+  if (state === "stale") return "来源变化 · 裁决过期";
+  if (state === "invalid-record") return "记录无效";
+  return "等待可信授权结果";
+}
+
+function v7FormalCalibrationStageLabel(stage: ReturnType<typeof getV7FormalCalibrationSelectionAudit>["stage"]) {
+  if (stage === "calibration-selection-recorded") return "校准选择已冻结";
+  if (stage === "awaiting-calibration-selection") return "等待可信字段选择";
+  if (stage === "stale-or-invalid") return "选择已过期或无效";
+  return "被授权裁决门阻塞";
+}
+
+function v7FormalCalibrationEvidenceStageLabel(stage: ReturnType<typeof getV7FormalCalibrationEvidenceAudit>["stage"]) {
+  if (stage === "independently-reviewed-awaiting-config-release") return "独立复核完成 · 待正式发布";
+  if (stage === "evidence-packages-ready-awaiting-independent-review") return "字段证据齐备 · 待独立复核";
+  if (stage === "awaiting-field-evidence") return "等待逐字段冻结证据";
+  if (stage === "needs-more-evidence") return "独立复核 · 需要补证";
+  if (stage === "calibration-rejected") return "本轮校准被驳回";
+  if (stage === "stale-or-invalid") return "证据或复核已过期";
+  return "被校准选择门阻塞";
+}
+
+function v7FormalConfigReleaseStageLabel(stage: ReturnType<typeof getV7FormalConfigReleaseAudit>["stage"]) {
+  if (stage === "signed-release-recorded") return "签名清单已记录 · 待部署回执";
+  if (stage === "awaiting-signed-release") return "发布前置门齐备 · 待签名";
+  if (stage === "blocked-by-formal-source-gaps") return "被正式来源缺口阻塞";
+  if (stage === "stale-or-invalid") return "发布清单已过期或无效";
+  return "被独立校准复核阻塞";
+}
+
+function v7FormalDeploymentStageLabel(stage: ReturnType<typeof getV7FormalDeploymentAudit>["stage"]) {
+  if (stage === "active-full") return "全量 active · 回执完整";
+  if (stage === "active-rollout") return "灰度扩量中";
+  if (stage === "active-canary") return "canary active";
+  if (stage === "held") return "停止线触发 · 已暂停";
+  if (stage === "rolled-back") return "已完成回滚";
+  if (stage === "awaiting-canary-receipt") return "等待 canary 部署回执";
+  if (stage === "stale-or-invalid") return "部署回执链已过期或无效";
+  return "被签名发布门阻塞";
+}
+
+function v7FormalRuntimeConfigStageLabel(stage: ReturnType<typeof getV7FormalRuntimeConfigAudit>["stage"]) {
+  if (stage === "active-target-config") return "目标 active 配置 · 读取已授权";
+  if (stage === "audience-excluded") return "未命中灰度 · 安全回退";
+  if (stage === "awaiting-audience-assignment") return "等待匿名受众证明";
+  if (stage === "fallback-previous-active") return "上一可信 revision";
+  if (stage === "stale-or-invalid") return "证明失效 · 安全回退";
+  return "seed candidate · 有来源标记";
+}
+
+function v7FormalFieldLabel(fieldId: string) {
+  const labels: Record<string, string> = {
+    "venue.theme_id": "主题标识",
+    "venue.display_name": "正式名称",
+    "venue.region_roster": "区域清单",
+    "venue.spatial_asset_set": "空间资产",
+    "venue.narrative_identity": "叙事身份",
+    "fish.species_roster": "正式鱼种",
+    "fish.weight_distribution": "鱼重分布",
+    "fish.content_roles": "内容角色",
+    "fight.duration_distribution": "搏鱼时长",
+    "fight.hook_holding_distribution": "钩牢分布",
+    "fight.tension_distribution": "张力分布",
+    "fight.behavior_profile": "行为配置",
+    "economy.u5": "U5 单位价值",
+    "economy.old_water_income_window": "旧场收益窗",
+    "economy.brp5": "BRP5 恢复包",
+    "economy.operating_reserve": "经营储备",
+    "economy.route_attempt_cost": "路线尝试成本",
+    "economy.lure_loss_cost": "拟饵损失",
+    "economy.repair_cost": "维修成本",
+    "economy.session_output": "Session 产出",
+    "economy.reward_budget": "奖励预算"
+  };
+  return labels[fieldId] ?? fieldId;
+}
+
+function downloadV7PlayerStudySubmission(record: V7PlayerStudySubmissionRecord) {
+  const blob = new Blob([serializeV7PlayerStudySubmission(record)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `buffetfishing-v7-study-v${record.version}-${record.participantCode.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+function recoveryActionLabel(action: RecoveryDecisionAction) {
+  if (action === "lower-risk") return "降风险到开阔边缘";
+  if (action === "switch-route") return "换熟悉鱼经营";
+  if (action === "return-old-venue") return "回苇岸浅湾恢复";
+  return "继续当前路线";
 }
 
 function GlobalNavButton({ label, icon, active, onClick }: { label: string; icon: React.ReactNode; active: boolean; onClick: () => void }) {
@@ -1453,14 +2087,24 @@ function PrimaryPageView({
   data,
   selectedTackleId,
   isW5Candidate,
+  telemetrySyncIssue,
   onContinue,
   onAdjust,
   onRecover,
   onSelectTackle,
   onRequestTackle,
+  onRepairTackle,
+  onReplenishLure,
+  onRequestProofReview,
+  onSubmitProof,
+  onChooseInitialLoopDirection,
+  onExecuteInitialLoopAction,
   onToggleFishLock,
   onToggleFishProtection,
-  onOpenCreelSale
+  onOpenCreelSale,
+  onSaveMigrationComparison,
+  onSaveRouteReflection,
+  onSubmitV7PlayerStudy
 }: {
   page: PrimaryPage;
   player: PlayerState;
@@ -1473,16 +2117,65 @@ function PrimaryPageView({
   data: FishingData;
   selectedTackleId: string | null;
   isW5Candidate: boolean;
+  telemetrySyncIssue: string | null;
   onContinue: () => void;
   onAdjust: () => void;
   onRecover: () => void;
   onSelectTackle: (tackleId: string) => void;
   onRequestTackle: (tackleId: string) => void;
+  onRepairTackle: (tackleId: string) => void;
+  onReplenishLure: (lureId: W5LureId) => void;
+  onRequestProofReview: (kind: ProofReviewKind) => void;
+  onSubmitProof: (kind: ProofReviewKind) => void;
+  onChooseInitialLoopDirection: (direction: InitialLoopDirection, reason: string) => void;
+  onExecuteInitialLoopAction: (direction: InitialLoopDirection) => void;
   onToggleFishLock: (fishId: string) => void;
   onToggleFishProtection: (fishId: string) => void;
   onOpenCreelSale: () => void;
+  onSaveMigrationComparison: (input: Parameters<typeof saveMigrationComparison>[1]) => void;
+  onSaveRouteReflection: (input: Parameters<typeof saveRouteReflection>[1]) => void;
+  onSubmitV7PlayerStudy: (input: V7PlayerStudyQuestionnaire) => void;
 }) {
   const [creelFilter, setCreelFilter] = useState<"all" | "protected" | "records" | "pending">("all");
+  const [careerEditor, setCareerEditor] = useState<"migration" | "route" | "v7-study" | null>(null);
+  const [comparisonDraft, setComparisonDraft] = useState({
+    baselineEvidenceId: "",
+    resultEvidenceId: "",
+    target: "",
+    oldHypothesis: "",
+    mainVariable: "region" as MigrationMainVariable,
+    adjustment: "",
+    resultInterpretation: ""
+  });
+  const [reflectionDraft, setReflectionDraft] = useState<{
+    routeId: VenueRouteId;
+    benefit: string;
+    risk: string;
+    suitableTarget: string;
+    nextDirection: "continue" | "record" | "switch" | "return";
+  }>({
+    routeId: "open-lure" as VenueRouteId,
+    benefit: "",
+    risk: "",
+    suitableTarget: "",
+    nextDirection: "continue" as const
+  });
+  const [v7StudyDraft, setV7StudyDraft] = useState<V7PlayerStudyQuestionnaire>({
+    participantCode: "",
+    secondWaterPerception: "different-problems",
+    secondWaterExplanation: "",
+    fullSetPerception: "not-required",
+    revisionExplanation: "",
+    routeChoice: "open-lure",
+    routeTradeoffExplanation: "",
+    oldWaterReturnReason: "mastery",
+    oldWaterReturnExplanation: "",
+    postLoopGoal: "w5-mastery",
+    postLoopGoalExplanation: "",
+    sessionPacing: "balanced"
+  });
+  const [loopDirectionDraft, setLoopDirectionDraft] = useState<InitialLoopDirection>(player.initialLoopDirectionChoices?.[0]?.direction ?? "w5-mastery");
+  const [loopDirectionReason, setLoopDirectionReason] = useState(player.initialLoopDirectionChoices?.[0]?.reason ?? "");
   const pageCopy = {
     camp: { eyebrow: "RETURN PLAN", title: "继续上次计划", subtitle: "先看变化，再决定继续、调整或恢复。" },
     water: { eyebrow: "VENUE", title: "水域地图", subtitle: "比较环境与证据。" },
@@ -1496,6 +2189,7 @@ function PrimaryPageView({
   const selectedBudget = getTackleBudgetSnapshot(data, player, selectedTackle);
   const selectedOwned = Boolean(player.ownedTackle[selectedTackle.id]);
   const durability = player.ownedTackle[selectedTackle.id]?.durability ?? 100;
+  const repairPrice = getEffectiveRepairPrice(data, player, selectedTackle);
   const tackleShortfall = isW5Candidate
     ? pointName.startsWith("B")
       ? "沉木边缘的耐磨与横向控鱼余量"
@@ -1512,8 +2206,92 @@ function PrimaryPageView({
   });
   const saleSummary = getCreelSaleSummary(player);
   const latestEvidence = player.sessionEvidence[0] ?? null;
+  const latestSessionConfigSnapshot = player.sessionEvidence.find((record) => record.runtimeConfigSnapshot)?.runtimeConfigSnapshot
+    ?? player.activeRouteSession?.runtimeConfigSnapshot
+    ?? null;
+  const activeV7RuntimeView = getV7RuntimeView(player, latestSessionConfigSnapshot ?? undefined);
   const secondVenueProof = getSecondVenueProofStatus(player);
+  const initialLoopAudit = getInitialLoopAuditStatus(data, player);
+  const v7ContentAudit = getV7ContentAuditStatus(data, player);
+  const v7FormalContentSources = getV7FormalContentSourceAudit(data);
+  const v7FormalContentDecisions = getV7FormalContentAdjudicationStatus(player.v7FormalContentAdjudications);
+  const v7FormalCalibrationSelection = getV7FormalCalibrationSelectionAudit(data, player);
+  const v7FormalCalibrationEvidence = getV7FormalCalibrationEvidenceAudit(data, player);
+  const v7FormalConfigRelease = getV7FormalConfigReleaseAudit(data, player);
+  const v7FormalDeployment = getV7FormalDeploymentAudit(data, player);
+  const v7FormalRuntimeConfig = getV7FormalRuntimeConfigAudit(data, player);
+  const v7FormalRuntimeMaterialization = getV7FormalRuntimeMaterializationAudit(data, player);
+  const v7RuntimeTelemetry = getV7RuntimeTelemetryAggregateStatus(player);
+  const v7RuntimeOutbox = getV7RuntimeTelemetryOutboxStatus(player, V7_RUNTIME_TELEMETRY_ENDPOINT);
+  const v7IndependentStudy = getV7IndependentStudyStatus(player);
+  const v7StudyEligibility = getV7PlayerStudyEligibility(data, player, v7StudyDraft);
+  const latestV7StudySubmission = getLatestV7PlayerStudySubmission(player);
+  const initialLoopActions = getInitialLoopActionOptions(data, player);
+  const latestLoopActionReceipt = player.initialLoopActionReceipts?.[0] ?? null;
+  const migrationSubmission = getLatestProofSubmission(player, "migration");
+  const routeSubmission = getLatestProofSubmission(player, "route");
+  const migrationSubmissionEligibility = getProofSubmissionEligibility(player, "migration");
+  const routeSubmissionEligibility = getProofSubmissionEligibility(player, "route");
+  const savedMigrationComparison = player.migrationComparisons[0] ?? null;
+  const savedRouteReflection = player.routeReflections.find((reflection) => reflection.routeId === secondVenueProof.route.routeId) ?? null;
+  const orderedW5Evidence = [...player.sessionEvidence]
+    .filter((evidence) => evidence.venueId === 2)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const comparisonBaseline = orderedW5Evidence.find((evidence) => evidence.id === comparisonDraft.baselineEvidenceId);
+  const comparisonResult = orderedW5Evidence.find((evidence) => evidence.id === comparisonDraft.resultEvidenceId);
+  const comparisonContextChanged = Boolean(comparisonBaseline && comparisonResult && (
+    comparisonBaseline.pointName !== comparisonResult.pointName
+    || comparisonBaseline.ecologyRevision !== comparisonResult.ecologyRevision
+    || comparisonBaseline.ecologyPhase !== comparisonResult.ecologyPhase
+  ));
+  const comparisonReady = Boolean(
+    comparisonBaseline
+    && comparisonResult
+    && Date.parse(comparisonResult.createdAt) > Date.parse(comparisonBaseline.createdAt)
+    && comparisonContextChanged
+    && [comparisonDraft.target, comparisonDraft.oldHypothesis, comparisonDraft.adjustment, comparisonDraft.resultInterpretation].every((value) => value.trim().length >= 4)
+  );
+  const reflectionReady = [reflectionDraft.benefit, reflectionDraft.risk, reflectionDraft.suitableTarget].every((value) => value.trim().length >= 4)
+    && orderedW5Evidence.some((evidence) => evidence.routeId === reflectionDraft.routeId);
   const resumeTone = resume?.status ?? "new";
+
+  function toggleMigrationEditor() {
+    if (careerEditor === "migration") {
+      setCareerEditor(null);
+      return;
+    }
+    if (savedMigrationComparison) {
+      setComparisonDraft({
+        baselineEvidenceId: savedMigrationComparison.baselineEvidenceId,
+        resultEvidenceId: savedMigrationComparison.resultEvidenceId,
+        target: savedMigrationComparison.target,
+        oldHypothesis: savedMigrationComparison.oldHypothesis,
+        mainVariable: savedMigrationComparison.mainVariable,
+        adjustment: savedMigrationComparison.adjustment,
+        resultInterpretation: savedMigrationComparison.resultInterpretation
+      });
+    }
+    setCareerEditor("migration");
+  }
+
+  function toggleRouteEditor() {
+    if (careerEditor === "route") {
+      setCareerEditor(null);
+      return;
+    }
+    if (savedRouteReflection) {
+      setReflectionDraft({
+        routeId: savedRouteReflection.routeId,
+        benefit: savedRouteReflection.benefit,
+        risk: savedRouteReflection.risk,
+        suitableTarget: savedRouteReflection.suitableTarget,
+        nextDirection: savedRouteReflection.nextDirection
+      });
+    } else if (secondVenueProof.route.routeId) {
+      setReflectionDraft((draft) => ({ ...draft, routeId: secondVenueProof.route.routeId! }));
+    }
+    setCareerEditor("route");
+  }
 
   return (
     <section className={`journal-primary-page page-${page}`} aria-labelledby="primary-page-title">
@@ -1565,12 +2343,35 @@ function PrimaryPageView({
         </header>
 
         {page === "camp" && (
-          <div className="page-plan-focus">
-            <span>上次离开时的计划</span>
-            <h3>{venueName} · {pointName}</h3>
-            <p>{plan?.nextAction ?? `前往${pointName}建立第一份证据快照。`}</p>
-            <dl><div><dt>当前路线</dt><dd>{routeLabel}</dd></div><div><dt>保存阶段</dt><dd>{plan?.ecologyPhase ?? "未保存"}</dd></div><div><dt>计划日</dt><dd>DAY {plan?.updatedAtDay ?? player.currentDay}</dd></div></dl>
-          </div>
+          <>
+            <div className="page-plan-focus">
+              <span>上次离开时的计划</span>
+              <h3>{venueName} · {pointName}</h3>
+              <p>{plan?.nextAction ?? `前往${pointName}建立第一份证据快照。`}</p>
+              <dl><div><dt>当前路线</dt><dd>{routeLabel}</dd></div><div><dt>保存阶段</dt><dd>{plan?.ecologyPhase ?? "未保存"}</dd></div><div><dt>计划日</dt><dd>DAY {plan?.updatedAtDay ?? player.currentDay}</dd></div></dl>
+            </div>
+            {initialLoopAudit.entryPreviewAvailable && <section className={`initial-loop-brief ${initialLoopAudit.stage}`} aria-label="初始循环入口预览"><header><span>INITIAL LOOP PREVIEW</span><strong>{initialLoopAudit.graduationStatus === "graduated" ? "独立裁决通过" : initialLoopAudit.candidateMaterialsComplete ? "候选材料齐全" : "入口预览已打开"}</strong></header><p>{initialLoopAudit.summary}</p><div><span>{initialLoopAudit.gates.migration.label}</span><span>{initialLoopAudit.gates.route.label}</span><span>{initialLoopAudit.gates.autonomousDirection.label}</span></div><small>{adjudicationStatusCopy(initialLoopAudit.independentAdjudicationStatus)} · {initialLoopAudit.graduationStatus === "graduated" ? "只读毕业事实，不在本地发奖励" : "当前仍未毕业 · 不发循环奖励"}</small></section>}
+            {initialLoopActions.length > 0 && (
+              <section className="initial-loop-actions" aria-label="自主方向下一步">
+                <header>
+                  <div><span>NEXT ACTION</span><strong>一项当前行动，最多两个备选</strong></div>
+                  <small>执行只预选上下文，不自动入场、不切钓具、不抛投</small>
+                </header>
+                <div className="initial-loop-action-grid">
+                  {initialLoopActions.map((option) => (
+                    <article key={option.direction} className={option.primary ? "primary" : "alternative"}>
+                      <div className="loop-action-kicker"><span>{option.primary ? "已保存方向" : "备选"}</span>{option.systemRecommended && <b>系统当前建议</b>}</div>
+                      <h3>{option.label}</h3>
+                      <strong>{option.destinationLabel}</strong>
+                      <p>{option.rationale}</p>
+                      <button type="button" onClick={() => onExecuteInitialLoopAction(option.direction)}>{option.primary ? "准备当前行动" : "改走此备选"}<ChevronRight size={15} /></button>
+                    </article>
+                  ))}
+                </div>
+                {latestLoopActionReceipt && <footer><ShieldCheck size={15} /><span>最近回执：{latestLoopActionReceipt.actionLabel} · 已停在可选择状态</span></footer>}
+              </section>
+            )}
+          </>
         )}
 
         {page === "tackle" && (
@@ -1583,6 +2384,16 @@ function PrimaryPageView({
               <article><span>主要代价</span><strong>{selectedSolution.tradeoff}</strong></article>
             </div>
             <dl><div><dt>复用 / 替换</dt><dd>{selectedSolution.reuse}</dd></div><div><dt>工作方案</dt><dd>{selectedTackle.method} · {selectedTackle.rig}</dd></div><div><dt>状态</dt><dd>{selectedOwned ? `已持有 · 耐久 ${durability}%` : "候选局部方案"}</dd></div></dl>
+            {selectedOwned && durability < 100 && <div className="tackle-maintenance-action"><div><span>维修调节账</span><strong>预留先记账，实际付款后替换预留</strong><small>本次维修 {repairPrice} LOOP · 付款后计入当前 Session，不重复扣款</small></div><button type="button" onClick={() => onRepairTackle(selectedTackle.id)} disabled={player.gold < repairPrice}><Wrench size={16} />实际维修</button></div>}
+            {isW5Candidate && <section className="w5-lure-inventory" aria-label="W5 拟饵运行候选库存">
+              <header><div><span>W5 LURE INVENTORY</span><strong>真实库存与受控损失</strong></div><small>{player.w5LureTeachingProtectionUsed ? "教学保护已使用" : "首次结构性损失受教学保护"}</small></header>
+              <div>{Object.values(player.w5LureInventory).map((item) => {
+                const packCost = item.unitCost * 2;
+                const remaining = player.gold - packCost;
+                return <article key={item.id}><div><strong>{item.label}</strong><small>{item.role === "universal" ? "开阔边缘通用" : "遮蔽物低成本替代"}</small></div><b>×{item.quantity}</b><p>补给 2 枚 · {packCost} LOOP<br />补给后 {remaining} · BRP {selectedBudget.baselineRecoveryPack}</p><button type="button" onClick={() => onReplenishLure(item.id)} disabled={remaining < 0}>补给运行候选</button></article>;
+              })}</div>
+              <p>数值与名称均为运行候选；库存耗尽时仍可切回熟悉鱼路线，不触发付费阻断。</p>
+            </section>}
           </div>
         )}
 
@@ -1635,18 +2446,340 @@ function PrimaryPageView({
                   <span className={secondVenueProof.migration.hasContrast ? "met" : "pending"}>形成对照</span>
                   <span className={secondVenueProof.migration.hasRevisionOrRegionCorrection ? "met" : "pending"}>区域 / phase 变化后修正</span>
                 </div>
+                {savedMigrationComparison && <div className="saved-proof-summary"><span>旧假设</span><p>{savedMigrationComparison.oldHypothesis}</p><span>单变量调整</span><p>{savedMigrationComparison.adjustment}</p><span>新结果解释</span><p>{savedMigrationComparison.resultInterpretation}</p></div>}
+                {migrationSubmission?.kind === "migration" && <div className="proof-submission"><span>外部复核包 v{migrationSubmission.version} · 等待独立裁决</span><p>冻结对照：{migrationSubmission.snapshot.comparison.oldHypothesis} → {migrationSubmission.snapshot.comparison.adjustment}</p><small>来源 {migrationSubmission.snapshot.baselineEvidence.evidenceId} / {migrationSubmission.snapshot.resultEvidence.evidenceId} · 后续编辑不会回写本版本 · 未获得 PROVEN</small></div>}
+                {secondVenueProof.migration.latestReview && <div className={`proof-review ${secondVenueProof.migration.latestReview.verdict}`}><span>研究员反馈 · 不升级 PROVEN</span><p>{secondVenueProof.migration.latestReview.feedback}</p></div>}
+                <div className="proof-card-actions"><button type="button" className="proof-record-button" onClick={toggleMigrationEditor}>{player.migrationComparisons.length ? "更新迁移对照" : "记录迁移对照"}</button><button type="button" className="proof-review-button" onClick={() => onRequestProofReview("migration")}>请求研究员反馈</button><button type="button" className="proof-submit-button" disabled={!migrationSubmissionEligibility.eligible} title={migrationSubmissionEligibility.reason} onClick={() => onSubmitProof("migration")}>{migrationSubmission ? `提交新版本 v${migrationSubmissionEligibility.nextVersion}` : `冻结并提交 v${migrationSubmissionEligibility.nextVersion}`}</button></div>
               </article>
               <article className={secondVenueProof.route.stage}>
                 <header><span>RP · 路线成立</span><strong>{proofStageLabel(secondVenueProof.route.stage)}</strong></header>
                 <p>{secondVenueProof.route.routeLabel} · {secondVenueProof.route.summary}</p>
                 <div className="proof-checks">
                   <span className={secondVenueProof.route.standardSession ? "met" : "pending"}>标准 Session</span>
-                  <span className={secondVenueProof.route.repeatableResult ? "met" : "pending"}>重复净结果候选 · 上岸 {secondVenueProof.route.landedCount}</span>
-                  <span className={secondVenueProof.route.recoveryAfterFailure ? "met" : "pending"}>失败后恢复</span>
-                  <span className="unverified">玩家复述待验证</span>
+                  <span className={secondVenueProof.route.repeatableResult ? "met" : "pending"}>奖励独立净 LOOP</span>
+                  <span className={secondVenueProof.route.recoveryDecisionRecorded ? "met" : "pending"}>显式恢复选择</span>
+                  <span className={secondVenueProof.route.recoveryAfterFailure ? "met" : "pending"}>普通恢复结果</span>
+                  {secondVenueProof.route.returnedToOriginalTarget && <span className="met">已返回原目标</span>}
+                  <span className={secondVenueProof.route.playerExplanation === "self-recorded" ? "met" : "unverified"}>{secondVenueProof.route.playerExplanation === "self-recorded" ? "玩家自述已记录" : "玩家复述待验证"}</span>
                 </div>
+                {secondVenueProof.route.recoveryChain && <div className={`recovery-proof-chain ${secondVenueProof.route.recoveryChain.stage}`}><span>恢复链 · {secondVenueProof.route.recoveryChain.stage === "returned" ? "已恢复并返回" : secondVenueProof.route.recoveryChain.stage === "recovered" ? "普通结果成立" : "已选择待结果"}</span><p>{secondVenueProof.route.recoveryChain.summary}</p><small>选择：{recoveryActionLabel(secondVenueProof.route.recoveryChain.decision.action)}{secondVenueProof.route.recoveryChain.recoveryEvidence ? ` · 恢复净 LOOP ${secondVenueProof.route.recoveryChain.recoveryNetLoop}` : ""}</small></div>}
+                {secondVenueProof.route.sessionLedger && <dl className="route-session-ledger"><div><dt>标准 Session</dt><dd>{secondVenueProof.route.sessionLedger.durationMinutes} 分钟 · {secondVenueProof.route.sessionLedger.attemptCount} 次尝试</dd></div><div><dt>循环账</dt><dd>{secondVenueProof.route.sessionLedger.loopValue} − {secondVenueProof.route.sessionLedger.totalCost} = {secondVenueProof.route.sessionLedger.netLoop} LOOP</dd></div><div><dt>成本拆分</dt><dd>尝试 {secondVenueProof.route.sessionLedger.directAttemptCost} · 维修确认 {secondVenueProof.route.sessionLedger.recognizedMaintenanceCost} · 拟饵损失 {secondVenueProof.route.sessionLedger.lureLossCost}</dd></div><div><dt>维修调节</dt><dd>预留 {secondVenueProof.route.sessionLedger.maintenanceReserve} → 实付 {secondVenueProof.route.sessionLedger.actualRepairPaid || "待发生"}{secondVenueProof.route.sessionLedger.actualRepairPaid > 0 ? ` · 差额 ${secondVenueProof.route.sessionLedger.maintenanceAdjustment >= 0 ? "+" : ""}${secondVenueProof.route.sessionLedger.maintenanceAdjustment}` : ""}</dd></div>{secondVenueProof.route.sessionLedger.runtimeOutputTarget !== null && <div><dt>正式产出目标</dt><dd>{secondVenueProof.route.sessionLedger.loopValue} / {secondVenueProof.route.sessionLedger.runtimeOutputTarget} · 差异 {secondVenueProof.route.sessionLedger.runtimeOutputVariance! >= 0 ? "+" : ""}{secondVenueProof.route.sessionLedger.runtimeOutputVariance} · {secondVenueProof.route.sessionLedger.runtimeConfigConsumerRevision}</dd></div>}</dl>}
+                {savedRouteReflection && <div className="saved-proof-summary"><span>收益</span><p>{savedRouteReflection.benefit}</p><span>风险</span><p>{savedRouteReflection.risk}</p><span>适用目标</span><p>{savedRouteReflection.suitableTarget}</p></div>}
+                {routeSubmission?.kind === "route" && <div className="proof-submission"><span>外部复核包 v{routeSubmission.version} · 等待独立裁决</span><p>冻结 {routeSubmission.snapshot.routeLabel}：{routeSubmission.snapshot.sessionLedger.durationMinutes} 分钟，净 LOOP {routeSubmission.snapshot.sessionLedger.netLoop}；恢复链 {routeSubmission.snapshot.recovery.stage === "returned" ? "已恢复并返回" : "普通结果成立"}</p><small>冻结复述：{routeSubmission.snapshot.reflection.benefit} · 后续编辑不会回写本版本 · 未获得 PROVEN</small></div>}
+                {secondVenueProof.route.latestReview && <div className={`proof-review ${secondVenueProof.route.latestReview.verdict}`}><span>研究员反馈 · 不升级 PROVEN</span><p>{secondVenueProof.route.latestReview.feedback}</p></div>}
+                <div className="proof-card-actions"><button type="button" className="proof-record-button" onClick={toggleRouteEditor}>{secondVenueProof.route.playerExplanation === "self-recorded" ? "更新路线复述" : "写下路线判断"}</button><button type="button" className="proof-review-button" onClick={() => onRequestProofReview("route")}>请求研究员反馈</button><button type="button" className="proof-submit-button" disabled={!routeSubmissionEligibility.eligible} title={routeSubmissionEligibility.reason} onClick={() => onSubmitProof("route")}>{routeSubmission ? `提交新版本 v${routeSubmissionEligibility.nextVersion}` : `冻结并提交 v${routeSubmissionEligibility.nextVersion}`}</button></div>
               </article>
             </section>
+            <section className={`initial-loop-audit ${initialLoopAudit.stage}`} aria-label="初始循环资格审计">
+              <header><div><span>INITIAL LOOP AUDIT</span><strong>初始循环候选材料</strong></div><b>{initialLoopAudit.graduationStatus === "graduated" ? "独立裁决通过 · 已毕业" : initialLoopAudit.independentAdjudicationStatus === "needs-more-evidence" ? "独立裁决 · 需要补证" : initialLoopAudit.independentAdjudicationStatus === "rejected" ? "独立裁决 · 未通过" : initialLoopAudit.independentAdjudicationStatus === "stale" ? "旧裁决已过期" : initialLoopAudit.candidateMaterialsComplete ? "材料齐全 · 待可信结果" : initialLoopAudit.entryPreviewAvailable ? "入口预览 · 仍需补证" : "证据收集中"}</b></header>
+              <p>{initialLoopAudit.summary}</p>
+              <div className="initial-loop-gates">
+                {([
+                  ["MP 提交候选", initialLoopAudit.gates.migration],
+                  ["RP 提交候选", initialLoopAudit.gates.route],
+                  ["显式错误恢复", initialLoopAudit.gates.recovery],
+                  ["探索 3 候选", initialLoopAudit.gates.explorationThree],
+                  ["自主方向", initialLoopAudit.gates.autonomousDirection]
+                ] as const).map(([label, gate]) => <article key={label} className={gate.state === "missing" ? "missing" : gate.state === "independently-approved" ? "approved" : "candidate"}><span>{label}</span><strong>{gate.label}</strong><small>{gate.sourceIds.length ? `${gate.sourceIds.length} 个可追溯来源` : "尚无可用来源"}</small></article>)}
+              </div>
+              <div className="exploration-three-audit">
+                <div><span>第二水域探索 3 候选</span><strong>{initialLoopAudit.explorationThree.stage === "candidate" ? "候选材料已形成" : "继续收集"}</strong><p>{initialLoopAudit.explorationThree.summary}</p></div>
+                <div className="proof-checks"><span className={initialLoopAudit.explorationThree.checks.crossVenueFoundation ? "met" : "pending"}>另一水域探索 2 基础 · {initialLoopAudit.explorationThree.foundationSourceEvidenceIds.length}</span><span className={initialLoopAudit.explorationThree.checks.twoRegions ? "met" : "pending"}>两区域 · {initialLoopAudit.explorationThree.regionNames.length}</span><span className={initialLoopAudit.explorationThree.checks.ordinaryAndChangedContext ? "met" : "pending"}>普通 / 变化环境 · {initialLoopAudit.explorationThree.ecologyContexts.length}</span><span className={initialLoopAudit.explorationThree.checks.longRouteEvidence ? "met" : "pending"}>长期路线证据</span><span className={initialLoopAudit.explorationThree.checks.playerPlanReview ? "met" : "pending"}>玩家计划—执行—复盘</span></div>
+              </div>
+              <div className={`loop-adjudication-boundary ${initialLoopAudit.independentAdjudicationStatus}`}><span>裁决边界 · 只读</span><strong>{adjudicationStatusCopy(initialLoopAudit.independentAdjudicationStatus)}</strong><p>{initialLoopAudit.latestAdjudication ? `${initialLoopAudit.latestAdjudication.authorityName} · ${initialLoopAudit.latestAdjudication.reason} · 结果 ${initialLoopAudit.latestAdjudication.resultId}` : "当前客户端没有可信外部结果；研究员反馈、提交按钮和玩家输入都不能生成 PROVEN。"} {initialLoopAudit.candidateFingerprint && `候选指纹 ${initialLoopAudit.candidateFingerprint}。`} 本地不提供创建、编辑或删除裁决的入口。</p></div>
+              <div className="loop-direction-choice">
+                <header><div><span>AUTONOMOUS DIRECTION</span><strong>选择下一阶段方向</strong></div>{initialLoopAudit.latestDirectionChoice && <small>当前：{initialLoopDirectionLabel(initialLoopAudit.latestDirectionChoice.direction)} · {initialLoopAudit.latestDirectionChoice.reason}</small>}</header>
+                <div className="loop-direction-options">{initialLoopAudit.directionOptions.map((option) => <button type="button" key={option.direction} className={loopDirectionDraft === option.direction ? "selected" : ""} onClick={() => setLoopDirectionDraft(option.direction)} disabled={!initialLoopAudit.entryPreviewAvailable}><span>{option.recommended ? "当前推荐" : "备选"}</span><strong>{option.label}</strong><small>{option.description}</small></button>)}</div>
+                <label><span>为什么选择这个方向</span><input value={loopDirectionReason} onChange={(event) => setLoopDirectionReason(event.target.value)} placeholder="写下资源、证据或长期目标上的理由" disabled={!initialLoopAudit.entryPreviewAvailable} /></label>
+                <footer><span>只保存玩家意图，不自动改点位、路线或抛投。</span><button type="button" disabled={!initialLoopAudit.entryPreviewAvailable || loopDirectionReason.trim().length < 4} onClick={() => onChooseInitialLoopDirection(loopDirectionDraft, loopDirectionReason)}>保存自主方向</button></footer>
+              </div>
+            </section>
+            <section className={`v7-content-audit ${v7ContentAudit.stage}`} aria-label="V7 内容量与策略扩展审计">
+              <header>
+                <div><span>V7 CONTENT AUDIT</span><strong>内容量与策略扩展，不按小时数结算</strong></div>
+                <b>{v7ContentAudit.stage === "stop-condition-risk" ? `停止风险 ${v7ContentAudit.counts.triggeredStopConditions}` : v7ContentAudit.stage === "runtime-package-ready" ? "运行候选包已齐" : "运行证据收集中"}</b>
+              </header>
+              <p>{v7ContentAudit.summary}</p>
+              <div className="v7-audit-summary">
+                <article><span>最小内容面</span><strong>{v7ContentAudit.counts.minimumSurfaceCandidates}/{v7ContentAudit.minimumSurface.length}</strong><small>正式内容仍待制作</small></article>
+                <article><span>核心情景</span><strong>{v7ContentAudit.counts.coreScenarioCandidates}/{v7ContentAudit.coreScenarios.length}</strong><small>只读真实 Session 链</small></article>
+                <article><span>停止风险</span><strong>{v7ContentAudit.counts.triggeredStopConditions}</strong><small>出现即暂停扩量</small></article>
+                <article><span>外部证据债</span><strong>{v7ContentAudit.counts.playerStudyDebts}</strong><small>当前固定 not-validated</small></article>
+              </div>
+              <section className={`v7-formal-source-audit ${v7FormalContentSources.stage}`} aria-label="V7 正式内容来源与缺口">
+                <header>
+                  <div><span>FORMAL CONTENT SOURCES · MANIFEST {v7FormalContentSources.manifestVersion}</span><strong>正式主题、鱼种与经济来源清单</strong></div>
+                  <b>{v7FormalContentSources.counts.formalReady}/{v7FormalContentSources.counts.packages} 正式就绪</b>
+                </header>
+                <p>{v7FormalContentSources.summary}</p>
+                <div className="v7-formal-source-summary">
+                  <span>来源已识别 <b>{v7FormalContentSources.counts.sourcesIdentified}/{v7FormalContentSources.counts.packages}</b></span>
+                  <span>候选来源定位 <b>{v7FormalContentSources.counts.candidateBindings}</b></span>
+                  <span>字段已映射 <b>{v7FormalContentSources.counts.fieldsMapped}/{v7FormalContentSources.counts.fieldsRequired}</b></span>
+                  <span>待评审冲突 <b>{v7FormalContentSources.counts.reviewConflicts}</b></span>
+                  <span>口径裁决 <b>{v7FormalContentDecisions.counts.approved}/{v7FormalContentDecisions.counts.required}</b></span>
+                  <span>校准选择 <b>{v7FormalCalibrationSelection.selectedFields.length}/{v7FormalCalibrationSelection.eligibleCandidateFields.length}</b></span>
+                  <span>完整性错误 <b>{v7FormalContentSources.integrityErrors.length}</b></span>
+                  <span>运行数据 <b>{v7FormalContentSources.runtimeDataState === "seed-data" ? "seed 探针" : "来源未证明"}</b></span>
+                </div>
+                <div className="v7-formal-source-packages">
+                  {v7FormalContentSources.packages.map((item) => <article key={item.id} className={item.sourceState}>
+                    <header><div><span>{v7FormalSourceStateLabel(item.sourceState)}</span><strong>{item.label}</strong></div><b>{item.valueState}</b></header>
+                    <p>{item.summary}</p>
+                    <div><span>缺失字段 {item.missingFields.length}</span><strong>{item.missingFields.slice(0, 4).map(v7FormalFieldLabel).join(" · ")}{item.missingFields.length > 4 ? ` · +${item.missingFields.length - 4}` : ""}</strong></div>
+                    {item.fieldBindings[0] && <div className="v7-candidate-binding"><span>候选来源定位 {item.candidateBindingCount}</span><strong>{item.fieldBindings[0].sourceRange} · r{item.fieldBindings[0].sourceRevision}</strong><small>{item.fieldBindings[0].observedValueSummary}</small></div>}
+                    {item.sourceConflicts.length > 0 && <div className="v7-source-conflict"><span>待评审冲突 {item.sourceConflicts.length}</span><strong>{item.sourceConflicts[0].summary}</strong></div>}
+                    <footer><span>{item.sourceIds.length} 个已登记引用</span><small>下一门：{item.activationGates[0]}</small></footer>
+                  </article>)}
+                </div>
+                <section className={`v7-formal-decisions ${v7FormalContentDecisions.stage}`} aria-label="V7 正式内容口径裁决">
+                  <header>
+                    <div><span>AUTHORIZED DECISION CONTRACTS</span><strong>基准 profile 与单位分账 · 只读结果</strong></div>
+                    <b>{v7FormalContentDecisions.counts.approved}/{v7FormalContentDecisions.counts.required} 授权通过</b>
+                  </header>
+                  <p>{v7FormalContentDecisions.summary}</p>
+                  <div className="v7-formal-decision-grid">
+                    {v7FormalContentDecisions.decisions.map((decision) => <article key={decision.kind} className={decision.state}>
+                      <header><div><span>{decision.kind}</span><strong>{decision.label}</strong></div><b>{v7FormalDecisionStateLabel(decision.state)}</b></header>
+                      <p>{decision.latestResult ? `${decision.latestResult.authorityName} · ${decision.latestResult.rationale}` : decision.nextGate}</p>
+                      <div><span>绑定冲突</span><strong>{decision.conflictIds.join(" · ")}</strong></div>
+                      <div><span>影响候选字段</span><strong>{decision.affectedFieldIds.map(v7FormalFieldLabel).join(" · ")}</strong></div>
+                      {decision.latestResult
+                        ? <small>批准 {decision.latestResult.approvalRef} · 生效 {decision.latestResult.effectiveVersion ?? "无"} · 结果 {decision.latestResult.resultId}</small>
+                        : <small>{decision.sourceRefs.length} 个精确 revision/range 待授权绑定 · 本地不可创建结果</small>}
+                      {decision.issue && <small className="issue">{decision.issue}</small>}
+                    </article>)}
+                  </div>
+                  <footer><ShieldCheck size={14} /><p>裁决只能解除已登记冲突；即使两项通过，6 条绑定仍保持 candidate，必须另行选择 calibrating 字段。本地没有创建、编辑、批准或激活入口。</p></footer>
+                </section>
+                <section className={`v7-calibration-selection ${v7FormalCalibrationSelection.stage}`} aria-label="V7 正式内容校准选择">
+                  <header>
+                    <div><span>CALIBRATING SELECTION · READ ONLY</span><strong>只选择内部校准字段，不改写正式清单</strong></div>
+                    <b>{v7FormalCalibrationStageLabel(v7FormalCalibrationSelection.stage)}</b>
+                  </header>
+                  <p>{v7FormalCalibrationSelection.summary}</p>
+                  <div className="v7-calibration-gates">
+                    <span className={v7FormalCalibrationSelection.decisionContext.ready ? "met" : "pending"}>两个当前授权裁决</span>
+                    <span className="pending">6–8 个标准 Session</span>
+                    <span className="pending">独立玩家研究结果</span>
+                    <span className="pending">停止线为 0</span>
+                  </div>
+                  {v7FormalCalibrationSelection.latestSelection && <article>
+                    <div><span>{v7FormalCalibrationSelection.latestSelection.authorityName}</span><strong>{v7FormalCalibrationSelection.latestSelection.calibrationVersion}</strong></div>
+                    <b>{v7FormalCalibrationSelection.selectedFields.length} 个字段 · {v7FormalCalibrationSelection.latestSelection.evidenceSnapshot.standardSessionEvidenceIds.length} 个标准 Session</b>
+                    <small>selection {v7FormalCalibrationSelection.latestSelection.selectionId} · {v7FormalCalibrationSelection.latestSelection.approvalRef}</small>
+                  </article>}
+                  {v7FormalCalibrationSelection.issue && <small className="issue">{v7FormalCalibrationSelection.issue}</small>}
+                  <footer><ShieldCheck size={14} /><p>可选范围严格限于当前 6 条 candidate；主题、鱼种 roster、钩牢、张力与恢复等 source gap 不能被加入。本地没有生成、编辑或提交 selection 的入口。</p></footer>
+                </section>
+                <section className={`v7-calibration-evidence ${v7FormalCalibrationEvidence.stage}`} aria-label="V7 正式内容校准证据">
+                  <header>
+                    <div><span>CALIBRATION EVIDENCE · INDEPENDENT REVIEW</span><strong>逐字段冻结原始分布，不用平均感受代替证据</strong></div>
+                    <b>{v7FormalCalibrationEvidenceStageLabel(v7FormalCalibrationEvidence.stage)}</b>
+                  </header>
+                  <p>{v7FormalCalibrationEvidence.summary}</p>
+                  <div className="v7-calibration-evidence-counts">
+                    <span>已选字段 <b>{v7FormalCalibrationEvidence.selectedFields.length}</b></span>
+                    <span>证据包 <b>{v7FormalCalibrationEvidence.evidencedFields.length}</b></span>
+                    <span>独立复核 <b>{v7FormalCalibrationEvidence.independentlyReviewedFields.length}</b></span>
+                    <span>正式状态 <b>{v7FormalCalibrationEvidence.validationStatus}</b></span>
+                  </div>
+                  {v7FormalCalibrationEvidence.latestReview && <article>
+                    <div><span>{v7FormalCalibrationEvidence.latestReview.authorityName}</span><strong>{v7FormalCalibrationEvidence.latestReview.verdict}</strong></div>
+                    <b>{v7FormalCalibrationEvidence.latestReview.fieldResults.length} 个字段</b>
+                    <small>review {v7FormalCalibrationEvidence.latestReview.resultId} · {v7FormalCalibrationEvidence.latestReview.reviewRef}</small>
+                  </article>}
+                  {v7FormalCalibrationEvidence.issue && <small className="issue">{v7FormalCalibrationEvidence.issue}</small>}
+                  <footer><ShieldCheck size={14} /><p>每包必须保存目标/假设、revision、环境与版本、熟练度/路线/Session 分组、样本与剔除、原始分布、预注册门槛、结论、风险和负责人。本地没有生成或批准入口；复核通过也只进入正式配置评审。</p></footer>
+                </section>
+                <section className={`v7-formal-release ${v7FormalConfigRelease.stage}`} aria-label="V7 正式配置发布清单">
+                  <header>
+                    <div><span>VALIDATED → ACTIVE · SIGNED RELEASE</span><strong>完整三包、双评审、灰度与回滚缺一不可</strong></div>
+                    <b>{v7FormalConfigReleaseStageLabel(v7FormalConfigRelease.stage)}</b>
+                  </header>
+                  <p>{v7FormalConfigRelease.summary}</p>
+                  <div className="v7-formal-release-gates">
+                    <span className={v7FormalCalibrationEvidence.stage === "independently-reviewed-awaiting-config-release" ? "met" : "pending"}>逐字段独立复核</span>
+                    <span className={v7FormalConfigRelease.formalReadyPackages === v7FormalConfigRelease.formalRequiredPackages ? "met" : "pending"}>正式内容包 {v7FormalConfigRelease.formalReadyPackages}/{v7FormalConfigRelease.formalRequiredPackages}</span>
+                    <span className={v7FormalConfigRelease.latestRelease ? "met" : "pending"}>产品 + 数值 + 发布批准</span>
+                    <span className={v7FormalConfigRelease.latestRelease ? "met" : "pending"}>九条停止线 + 回滚</span>
+                  </div>
+                  {v7FormalConfigRelease.latestRelease && <article>
+                    <div><span>{v7FormalConfigRelease.latestRelease.authorityName}</span><strong>{v7FormalConfigRelease.latestRelease.releaseVersion}</strong></div>
+                    <b>{v7FormalConfigRelease.releasedFields.length} 个字段 · {v7FormalConfigRelease.latestRelease.rolloutPlan.stages.length} 段灰度</b>
+                    <small>release {v7FormalConfigRelease.latestRelease.releaseId} · effective {v7FormalConfigRelease.latestRelease.effectiveVersion} · {v7FormalConfigRelease.activationStatus}</small>
+                  </article>}
+                  {v7FormalConfigRelease.issue && <small className="issue">{v7FormalConfigRelease.issue}</small>}
+                  <footer><ShieldCheck size={14} /><p>目标 manifest 必须先消除所有 source gap、candidate、空白字段、未决冲突和历史默认。签名清单只授权部署；没有可信部署回执时，客户端仍为 not-active，不替换 seed 或玩家运行配置。</p></footer>
+                </section>
+                <section className={`v7-formal-deployment ${v7FormalDeployment.stage}`} aria-label="V7 正式配置部署回执">
+                  <header>
+                    <div><span>DEPLOYMENT RECEIPTS · ROLLOUT LEDGER</span><strong>阶段顺序、观察窗口、停止线与回滚共同决定 active</strong></div>
+                    <b>{v7FormalDeploymentStageLabel(v7FormalDeployment.stage)}</b>
+                  </header>
+                  <p>{v7FormalDeployment.summary}</p>
+                  <div className="v7-formal-deployment-counts">
+                    <span>灰度阶段 <b>{v7FormalDeployment.completedStages}/{v7FormalDeployment.totalStages}</b></span>
+                    <span>active 受众 <b>{v7FormalDeployment.activeAudiencePercent}%</b></span>
+                    <span>active 字段 <b>{v7FormalDeployment.activeFields.length}</b></span>
+                    <span>发布状态 <b>{v7FormalDeployment.validationStatus}</b></span>
+                  </div>
+                  {v7FormalDeployment.latestReceipt && <article>
+                    <div><span>{v7FormalDeployment.latestReceipt.authorityName}</span><strong>{v7FormalDeployment.latestReceipt.rolloutStageId} · {v7FormalDeployment.latestReceipt.outcome}</strong></div>
+                    <b>{v7FormalDeployment.latestReceipt.audiencePercent}% · {v7FormalDeployment.latestReceipt.deploymentRevision}</b>
+                    <small>receipt {v7FormalDeployment.latestReceipt.receiptId} · 停止线 {v7FormalDeployment.triggeredStopConditionIds.length}</small>
+                  </article>}
+                  {v7FormalDeployment.issue && <small className="issue">{v7FormalDeployment.issue}</small>}
+                  <footer><ShieldCheck size={14} /><p>每个阶段必须精确绑定 release 指纹、部署制品、全部字段 revision、签名受众比例、完整观察窗口和九条停止线。命中停止线只能 held 或 rolled-back；本地没有生成、跳级或改写回执的入口。</p></footer>
+                </section>
+                <section className={`v7-runtime-config ${v7FormalRuntimeConfig.stage}`} aria-label="V7 运行配置来源解析">
+                  <header>
+                    <div><span>RUNTIME CONFIG RESOLUTION · PROVENANCE</span><strong>匿名受众证明决定目标配置读取权</strong></div>
+                    <b>{v7FormalRuntimeConfigStageLabel(v7FormalRuntimeConfig.stage)}</b>
+                  </header>
+                  <p>{v7FormalRuntimeConfig.summary}</p>
+                  <div className="v7-runtime-config-facts">
+                    <span>读取权限 <b>{v7FormalRuntimeConfig.readAuthorization}</b></span>
+                    <span>受众状态 <b>{v7FormalRuntimeConfig.audienceState}</b></span>
+                    <span>配置来源 <b>{v7FormalRuntimeConfig.provenance.source}</b></span>
+                    <span>revision <b>{v7FormalRuntimeConfig.provenance.configRevision}</b></span>
+                  </div>
+                  <article>
+                    <div><span>CONFIG ARTIFACT</span><strong>{v7FormalRuntimeConfig.provenance.configArtifactRef}</strong></div>
+                    <b>{v7FormalRuntimeConfig.provenance.fieldRevisions.length} 个 active 字段</b>
+                    <small>release {v7FormalRuntimeConfig.provenance.releaseId ?? "none"} · receipt {v7FormalRuntimeConfig.provenance.deploymentReceiptId ?? "none"} · assignment {v7FormalRuntimeConfig.provenance.audienceAssignmentId ?? "none"}</small>
+                  </article>
+                  <article aria-label="V7 配置正文物化">
+                    <div><span>SIGNED ARTIFACT · ATOMIC MATERIALIZATION</span><strong>{v7FormalRuntimeMaterialization.artifact?.artifactId ?? "无外部正式正文"}</strong></div>
+                    <b>{v7FormalRuntimeMaterialization.values ? "6/6 已物化" : "0/6 已物化"}</b>
+                    <small>{v7FormalRuntimeMaterialization.stage} · requested {v7FormalRuntimeMaterialization.requestedSource} · applied {v7FormalRuntimeMaterialization.appliedSource}</small>
+                    <small>{v7FormalRuntimeMaterialization.summary}</small>
+                  </article>
+                  <article aria-label="V7 Session 配置来源">
+                    <div><span>LATEST SESSION · FROZEN PROVENANCE</span><strong>{latestSessionConfigSnapshot?.configArtifactRef ?? "等待首个绑定 Session"}</strong></div>
+                    <b>{latestSessionConfigSnapshot ? `${latestSessionConfigSnapshot.fieldReads.length} 个字段引用` : "尚无快照"}</b>
+                    <small>{latestSessionConfigSnapshot
+                      ? `${latestSessionConfigSnapshot.source} · ${latestSessionConfigSnapshot.configRevision} · ${latestSessionConfigSnapshot.snapshotFingerprint}`
+                      : "进入水域或换路线时解析一次；结算证据只复制开始时的配置，不读取之后的新状态。"}</small>
+                    <small>consumer view · {activeV7RuntimeView.appliedSource} · {activeV7RuntimeView.values ? "6/6 values loaded" : "seed fallback"}{activeV7RuntimeView.integrityIssue ? ` · ${activeV7RuntimeView.integrityIssue}` : ""}</small>
+                  </article>
+                  {v7FormalRuntimeConfig.issue && <small className="issue">{v7FormalRuntimeConfig.issue}</small>}
+                  <footer><ShieldCheck size={14} /><p>客户端只保存匿名 subject hash 与 0–9999 分桶证明，不保存原始账户或设备标识。未命中、过期、held 后新证明、rolled-back 或回执链失效时，目标 manifest 读取权立即关闭并回退到带指纹的上一可信 revision。</p></footer>
+                </section>
+                <section className={`v7-runtime-config ${v7RuntimeTelemetry.stage}`} aria-label="V7 Session 运行遥测">
+                  <header>
+                    <div><span>SESSION TELEMETRY · TRUSTED AGGREGATE</span><strong>客户端观测与停止线结论分离</strong></div>
+                    <b>{v7RuntimeTelemetryStageLabel(v7RuntimeTelemetry.stage)}</b>
+                  </header>
+                  <p>{v7RuntimeTelemetry.summary}</p>
+                  <div className="v7-runtime-config-facts">
+                    <span>客户端观测包 <b>{v7RuntimeTelemetry.packageCount}</b></span>
+                    <span>成功发出 <b>{new Set(player.v7RuntimeTelemetryUploadAttempts.filter((record) => record.outcome === "dispatched").map((record) => record.packageId)).size}</b></span>
+                    <span>可信持久化 <b>{v7RuntimeTelemetry.persistedPackageCount}/{v7RuntimeTelemetry.packageCount}</b></span>
+                    <span>可信停止线覆盖 <b>{v7RuntimeTelemetry.coveredStopConditionCount}/9</b></span>
+                    <span>可信结果 <b>{v7RuntimeTelemetry.latestResult?.resultId ?? "none"}</b></span>
+                    <span>本地放行权 <b>none</b></span>
+                  </div>
+                  <article aria-label="V7 遥测持久 outbox">
+                    <div><span>PERSISTENT OUTBOX · HTTPS INGEST</span><strong>{v7RuntimeOutbox.endpointHost ?? "未配置外部端点"}</strong></div>
+                    <b>{v7RuntimeOutboxStageLabel(v7RuntimeOutbox.stage)}</b>
+                    <small>{v7RuntimeOutbox.summary}</small>
+                    <small>pending {v7RuntimeOutbox.pendingPackageCount} · due {v7RuntimeOutbox.duePackageIds.length} · rejected {v7RuntimeOutbox.rejectedPackageCount} · exhausted {v7RuntimeOutbox.exhaustedPackageCount}{v7RuntimeOutbox.nextAttemptAt ? ` · next ${v7RuntimeOutbox.nextAttemptAt}` : ""}</small>
+                  </article>
+                  <article aria-label="V7 遥测可信同步链">
+                    <div><span>SIGNED SYNC · AGGREGATE → DEPLOYMENT</span><strong>{v7RuntimeTelemetry.latestResult ? "已取得聚合" : "等待聚合窗口"}</strong></div>
+                    <b>{player.v7RuntimeTelemetryAggregateResults.length} 个聚合结果 · {player.v7FormalDeploymentReceipts.length} 个部署回执</b>
+                    <small>同一 endpoint 以 GET 拉取严格 wire；客户端先校验 aggregate，再把下一份 deployment decision 交给完整发布链复核。</small>
+                    {telemetrySyncIssue && <small className="issue">{telemetrySyncIssue}</small>}
+                  </article>
+                  {v7RuntimeTelemetry.latestResult && <article>
+                    <div><span>{v7RuntimeTelemetry.latestResult.authorityName}</span><strong>{v7RuntimeTelemetry.latestResult.rolloutStageId} · {v7RuntimeTelemetry.latestResult.audiencePercent}%</strong></div>
+                    <b>{v7RuntimeTelemetry.latestResult.bindings.length} 个绑定 Session</b>
+                    <small>release {v7RuntimeTelemetry.latestResult.releaseId} · receipt {v7RuntimeTelemetry.latestResult.deploymentReceiptId}</small>
+                  </article>}
+                  {v7RuntimeTelemetry.issue && <small className="issue">{v7RuntimeTelemetry.issue}</small>}
+                  <footer><ShieldCheck size={14} /><p>客户端只冻结已结算 Session 的六字段消费与实际结果。只有可信服务能绑定至少三个观测包、重算指标并给出完整九条停止线；即使 monitoring-clear，是否继续灰度仍须新的部署回执。</p></footer>
+                </section>
+                <footer><ShieldCheck size={15} /><p>revision 325 / 6833 只表示事实源已识别，不等于字段已采用。此处没有导入、编辑或激活入口；必须补齐字段范围、状态、证据、批准与生效版本。</p></footer>
+              </section>
+              <div className="v7-player-study-gate">
+                <header><div><span>PLAYER STUDY PACKAGE</span><strong>6–8 个标准 Session · 外部玩家样本</strong></div><b>{v7IndependentStudyLabel(v7IndependentStudy.stage)}</b></header>
+                <div className="v7-study-checks">
+                  <span className={v7StudyEligibility.checks.runtimeEvidencePackage ? "met" : "pending"}>运行候选 8+8</span>
+                  <span className={v7StudyEligibility.checks.standardSessionWindow >= 6 ? "met" : "pending"}>标准 Session {v7StudyEligibility.checks.standardSessionWindow}/6–8</span>
+                  <span className={v7StudyEligibility.checks.oldWaterReturn ? "met" : "pending"}>主动回流 + 结果</span>
+                  <span className={v7StudyEligibility.checks.proofBindings ? "met" : "pending"}>MP/RP 冻结绑定</span>
+                </div>
+                <p>{v7StudyEligibility.reason}</p>
+                {v7IndependentStudy.latestResult && <div className={`v7-independent-result ${v7IndependentStudy.stage}`}><header><div><span>READ-ONLY AGGREGATE RESULT</span><strong>{v7IndependentStudy.latestResult.authorityName} · {v7IndependentStudy.latestResult.preregistrationId}</strong></div><b>{v7IndependentStudy.latestResult.metrics.sampleCount} 个绑定样本</b></header><p>{v7IndependentStudy.summary}</p><div><span>更大更贵 <b>{Math.round(v7IndependentStudy.latestResult.metrics.biggerPricierRate * 100)}%</b></span><span>整套换装 <b>{Math.round(v7IndependentStudy.latestResult.metrics.fullSetRequiredRate * 100)}%</b></span><span>主动回流 <b>{Math.round(v7IndependentStudy.latestResult.metrics.proactiveOldWaterReturnRate * 100)}%</b></span><span>循环后继续 <b>{Math.round(v7IndependentStudy.latestResult.metrics.postLoopContinuationRate * 100)}%</b></span></div><small>{v7IndependentStudy.latestResult.resultSummary} · 结果 {v7IndependentStudy.latestResult.resultId} · 本地不能创建、编辑或删除。</small></div>}
+                {latestV7StudySubmission && <div className="v7-study-submission"><div><span>样本 {latestV7StudySubmission.participantCode} · 冻结 v{latestV7StudySubmission.version} · {v7IndependentStudyLabel(v7IndependentStudy.stage)}</span><strong>{latestV7StudySubmission.snapshot.standardSessions.length} 个标准 Session · 原始风险标记 {latestV7StudySubmission.selfReportedRiskFlags.length}</strong><small>{latestV7StudySubmission.packageFingerprint} · validation 仍为 {latestV7StudySubmission.snapshot.audit.validationStatus}</small></div><button type="button" onClick={() => downloadV7PlayerStudySubmission(latestV7StudySubmission)}><Download size={15} />下载 JSON</button></div>}
+                <footer><span>只用匿名样本编号；负面回答同样保留，70% 停线必须由外部多样本汇总。</span><button type="button" onClick={() => setCareerEditor("v7-study")}>{latestV7StudySubmission ? "记录新样本版本" : "记录玩家样本"}</button></footer>
+              </div>
+              <div className="v7-surface-ledger">
+                <header><span>MINIMUM SURFACE</span><strong>八项最小可验证内容面</strong></header>
+                <div>{v7ContentAudit.minimumSurface.map((item) => <article key={item.id} className={item.runtimeState}><span>{v7RuntimeStateLabel(item.runtimeState)}</span><strong>{item.label}</strong><p>{item.summary}</p><small>{item.sourceIds.length} 个运行来源 · {item.validationDebt === "player-sample" ? "待玩家样本" : item.validationDebt === "formal-content" ? "待正式内容" : "待正式内容与玩家样本"}</small></article>)}</div>
+              </div>
+              <div className="v7-scenario-ledger">
+                <header><span>CORE SCENARIOS</span><strong>八个核心情景</strong></header>
+                <div>{v7ContentAudit.coreScenarios.map((item) => <article key={item.id} className={item.runtimeState}><div><span>{v7RuntimeStateLabel(item.runtimeState)}</span><strong>{item.label}</strong></div><p>{item.summary}</p><small>{item.sourceIds.length ? `${item.sourceIds.length} 个可追溯来源` : "尚无运行来源"} · 仍非 validated</small></article>)}</div>
+              </div>
+              <div className="v7-stop-ledger">
+                <header><span>STOP CONDITIONS</span><strong>九条停止线</strong></header>
+                <div>{v7ContentAudit.stopConditions.map((item) => <article key={item.id} className={item.state}><span>{v7StopStateLabel(item.state)}</span><strong>{item.label}</strong><p>{item.summary}</p></article>)}</div>
+              </div>
+              <footer><ShieldCheck size={16} /><p>该面板只汇总运行证据与可信外部结果。玩家样本状态：{v7IndependentStudyLabel(v7IndependentStudy.stage)}；正式主题、鱼种与经济仍未验证，本地不能把候选升级为 V7 validated。</p></footer>
+            </section>
+            {careerEditor === "v7-study" && (
+              <section className="career-proof-editor v7-study-editor" aria-label="记录 V7 玩家样本">
+                <header><div><span>V7 PLAYER STUDY</span><strong>记录原始理解，不在本地判卷</strong></div><button type="button" onClick={() => setCareerEditor(null)} aria-label="关闭 V7 玩家样本"><X size={15} /></button></header>
+                <p>请使用匿名样本编号。答案会与当前 6–8 个标准 Session、回流证据和 MP/RP 指纹一起冻结；提交仍是 `awaiting-independent-analysis`。</p>
+                <div className="proof-editor-grid v7-study-form">
+                  <label><span>匿名样本编号</span><input value={v7StudyDraft.participantCode} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, participantCode: event.target.value }))} placeholder="例如 P-007；不要填写姓名或联系方式" /></label>
+                  <label><span>第二水域最像什么</span><select value={v7StudyDraft.secondWaterPerception} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, secondWaterPerception: event.target.value as V7PlayerStudyQuestionnaire["secondWaterPerception"] }))}><option value="different-problems">不同问题与新策略</option><option value="mixed">既有新问题，也像数值升级</option><option value="bigger-pricier">主要是鱼更大、东西更贵</option></select></label>
+                  <label className="wide"><span>为什么这样理解第二水域</span><textarea value={v7StudyDraft.secondWaterExplanation} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, secondWaterExplanation: event.target.value }))} placeholder="请用自己的话说明搜索、呈现、结构风险或装备压力" /></label>
+                  <label><span>普通 W5 是否必须整套换装</span><select value={v7StudyDraft.fullSetPerception} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, fullSetPerception: event.target.value as V7PlayerStudyQuestionnaire["fullSetPerception"] }))}><option value="not-required">不需要，局部方案可成立</option><option value="unsure">不确定</option><option value="required">需要整套换装</option></select></label>
+                  <label><span>主要选择路线</span><select value={v7StudyDraft.routeChoice} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, routeChoice: event.target.value as VenueRouteId }))}><option value="familiar">熟悉鱼经营</option><option value="open-lure">开阔边缘路亚</option><option value="cover-attack">遮蔽物猛攻</option></select></label>
+                  <label className="wide"><span>如何解释一次 revision / phase 修正</span><textarea value={v7StudyDraft.revisionExplanation} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, revisionExplanation: event.target.value }))} placeholder="说明旧判断为什么失效，以及本次只改了什么" /></label>
+                  <label className="wide"><span>这条路线的收益与代价</span><textarea value={v7StudyDraft.routeTradeoffExplanation} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, routeTradeoffExplanation: event.target.value }))} placeholder="不要只写强或弱；说明时间、成本、成功率和身份上的取舍" /></label>
+                  <label><span>主动回旧场的原因</span><select value={v7StudyDraft.oldWaterReturnReason} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, oldWaterReturnReason: event.target.value as V7PlayerStudyQuestionnaire["oldWaterReturnReason"] }))}><option value="mastery">探索或专精</option><option value="conditions">特殊环境条件</option><option value="recovery">资源恢复</option><option value="collection">收藏或纪录</option><option value="orders">订单机会</option><option value="new-water-blocked">新场无法继续</option><option value="other">其他自主理由</option></select></label>
+                  <label><span>6–8 个 Session 的节奏</span><select value={v7StudyDraft.sessionPacing} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, sessionPacing: event.target.value as V7PlayerStudyQuestionnaire["sessionPacing"] }))}><option value="balanced">节奏合适</option><option value="too-short">太短，内容未展开</option><option value="repetitive">重复感明显</option><option value="too-long">太长或负担过高</option></select></label>
+                  <label className="wide"><span>为什么回旧场</span><textarea value={v7StudyDraft.oldWaterReturnExplanation} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, oldWaterReturnExplanation: event.target.value }))} placeholder="说明是恢复、条件、专精、收藏还是因为新场不可玩" /></label>
+                  <label><span>完成循环材料后最想做什么</span><select value={v7StudyDraft.postLoopGoal} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, postLoopGoal: event.target.value as V7PlayerStudyQuestionnaire["postLoopGoal"] }))}><option value="stable">稳定经营</option><option value="w5-mastery">W5 掌握</option><option value="cover-pursuit">猛攻搏金</option><option value="old-venue-return">旧场回流</option><option value="career-identity">生涯身份</option><option value="daily-only">只知道清每日</option><option value="mainline-only">只知道追下一主线</option></select></label>
+                  <label><span>为什么选择这个目标</span><textarea value={v7StudyDraft.postLoopGoalExplanation} onChange={(event) => setV7StudyDraft((draft) => ({ ...draft, postLoopGoalExplanation: event.target.value }))} placeholder="说明下一阶段吸引你的具体价值" /></label>
+                </div>
+                <footer><span>{v7StudyEligibility.reason} 提交不会改变 V7 的 not-validated 状态。</span><button type="button" className="water-primary" disabled={!v7StudyEligibility.eligible} onClick={() => { onSubmitV7PlayerStudy(v7StudyDraft); setCareerEditor(null); }}>冻结玩家样本 v{v7StudyEligibility.nextVersion}</button></footer>
+              </section>
+            )}
+            {careerEditor === "migration" && (
+              <section className="career-proof-editor" aria-label="记录迁移对照">
+                <header><div><span>MP EVIDENCE NOTE</span><strong>旧假设 → 单变量调整 → 新结果</strong></div><button type="button" onClick={() => setCareerEditor(null)} aria-label="关闭迁移对照"><X size={15} /></button></header>
+                <p>这是玩家证据笔记，不是任务。两条证据必须有先后关系，并发生区域、revision 或 phase 变化。</p>
+                <div className="proof-editor-grid">
+                  <label><span>基线证据</span><select value={comparisonDraft.baselineEvidenceId} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, baselineEvidenceId: event.target.value }))}><option value="">选择较早证据</option>{orderedW5Evidence.map((evidence) => <option key={evidence.id} value={evidence.id}>{evidence.pointName} · {evidence.ecologyPhase} · {evidence.outcome === "landed" ? "上岸" : "失败"}</option>)}</select></label>
+                  <label><span>新结果证据</span><select value={comparisonDraft.resultEvidenceId} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, resultEvidenceId: event.target.value }))}><option value="">选择较晚证据</option>{orderedW5Evidence.map((evidence) => <option key={evidence.id} value={evidence.id}>{evidence.pointName} · {evidence.ecologyPhase} · {evidence.outcome === "landed" ? "上岸" : "失败"}</option>)}</select></label>
+                  <label><span>当前目标</span><input value={comparisonDraft.target} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, target: event.target.value }))} placeholder="例如：在新 phase 找回普通目标鱼" /></label>
+                  <label><span>只改一个主变量</span><select value={comparisonDraft.mainVariable} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, mainVariable: event.target.value as MigrationMainVariable }))}><option value="region">区域</option><option value="presentation">呈现节奏</option><option value="route">路线</option><option value="phase-response">phase 应对</option></select></label>
+                  <label><span>原来的假设</span><textarea value={comparisonDraft.oldHypothesis} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, oldHypothesis: event.target.value }))} placeholder="写下当时为什么认为旧方案会成立" /></label>
+                  <label><span>本次调整</span><textarea value={comparisonDraft.adjustment} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, adjustment: event.target.value }))} placeholder="只描述所选主变量如何改变" /></label>
+                  <label className="wide"><span>如何解释新结果</span><textarea value={comparisonDraft.resultInterpretation} onChange={(event) => setComparisonDraft((draft) => ({ ...draft, resultInterpretation: event.target.value }))} placeholder="说明结果支持或否定了什么，不把单次鱼获写成永久答案" /></label>
+                </div>
+                <footer><span>{comparisonBaseline && comparisonResult ? comparisonContextChanged ? "上下文变化成立；仍需保证新结果晚于基线。" : "两条证据没有区域 / phase / revision 变化。" : "先选择一条基线和一条新结果。"}</span><button type="button" className="water-primary" disabled={!comparisonReady} onClick={() => { onSaveMigrationComparison(comparisonDraft); setCareerEditor(null); }}>保存证据对照</button></footer>
+              </section>
+            )}
+            {careerEditor === "route" && (
+              <section className="career-proof-editor" aria-label="记录路线复述">
+                <header><div><span>RP SELF EXPLANATION</span><strong>用自己的话说明路线</strong></div><button type="button" onClick={() => setCareerEditor(null)} aria-label="关闭路线复述"><X size={15} /></button></header>
+                <p>系统只检查是否基于真实 Session 且三部分都已填写，不替玩家判定内容正确，也不发任务奖励。</p>
+                <div className="proof-editor-grid">
+                  <label><span>路线</span><select value={reflectionDraft.routeId} onChange={(event) => setReflectionDraft((draft) => ({ ...draft, routeId: event.target.value as VenueRouteId }))}><option value="open-lure">开阔边缘路亚</option><option value="cover-attack">遮蔽物猛攻</option></select></label>
+                  <label><span>下一方向</span><select value={reflectionDraft.nextDirection} onChange={(event) => setReflectionDraft((draft) => ({ ...draft, nextDirection: event.target.value as typeof draft.nextDirection }))}><option value="continue">继续经营</option><option value="record">追纪录</option><option value="switch">换路线</option><option value="return">回流旧场</option></select></label>
+                  <label><span>这条路线的收益</span><textarea value={reflectionDraft.benefit} onChange={(event) => setReflectionDraft((draft) => ({ ...draft, benefit: event.target.value }))} placeholder="不要只写收益高；说明靠什么成立" /></label>
+                  <label><span>主要风险</span><textarea value={reflectionDraft.risk} onChange={(event) => setReflectionDraft((draft) => ({ ...draft, risk: event.target.value }))} placeholder="说明会在哪种条件下失效或亏损" /></label>
+                  <label className="wide"><span>适用目标</span><textarea value={reflectionDraft.suitableTarget} onChange={(event) => setReflectionDraft((draft) => ({ ...draft, suitableTarget: event.target.value }))} placeholder="说明适合普通目标、搜索、纪录或恢复中的哪一种" /></label>
+                </div>
+                <footer><span>{orderedW5Evidence.some((evidence) => evidence.routeId === reflectionDraft.routeId) ? "已找到该路线的真实 Session。" : "该路线尚无真实 Session，不能保存复述。"}</span><button type="button" className="water-primary" disabled={!reflectionReady} onClick={() => { onSaveRouteReflection(reflectionDraft); setCareerEditor(null); }}>保存玩家自述</button></footer>
+              </section>
+            )}
             <section className="career-evidence-ledger">
               <header><span>SESSION EVIDENCE</span><strong>{player.sessionEvidence.length} 条真实复盘</strong></header>
               {player.sessionEvidence.slice(0, 4).map((evidence) => (
@@ -1696,6 +2829,7 @@ function PrimaryPageView({
               <span>{latestEvidence?.nextAction ?? "先完成一次真实作钓结果。"}</span>
             </div>
             <div className="evidence-insight"><span>MP / RP</span><p>{secondVenueProof.migration.summary} {secondVenueProof.route.summary}</p></div>
+            <div className="evidence-insight"><span>初始循环审计</span><p>{initialLoopAudit.summary}</p></div>
           </>
         ) : (
           <>
@@ -1755,7 +2889,8 @@ function AdventureSettlementModal({
   onCreel,
   onTackle,
   onMove,
-  onExit
+  onExit,
+  onRecovery
 }: {
   settlement: AdventureSettlement;
   onContinue: () => void;
@@ -1763,6 +2898,7 @@ function AdventureSettlementModal({
   onTackle: () => void;
   onMove: () => void;
   onExit: () => void;
+  onRecovery: (action: RecoveryDecisionAction) => void;
 }) {
   const success = settlement.kind === "success";
   return (
@@ -1796,13 +2932,20 @@ function AdventureSettlementModal({
           </article>
         </div>
 
-        <footer className="settlement-actions">
+        {!success && settlement.recovery && <section className="w5-recovery-decision" aria-label="经营失败后的恢复选择">
+          <header><div><span>RECOVERY DECISION</span><strong>这次损失后，怎样保住下一轮选择权？</strong></div><p>{settlement.recovery.recommendationReason}</p></header>
+          <dl><div><dt>当前储备</dt><dd>{settlement.recovery.gold}</dd></div><div><dt>BRP / OR</dt><dd>{settlement.recovery.baselineRecoveryPack} / {settlement.recovery.operatingReserve}</dd></div><div><dt>当前拟饵</dt><dd>{settlement.recovery.currentLureQuantity ?? "传统路线"}</dd></div><div><dt>维修账</dt><dd>预留 {settlement.recovery.maintenanceReserve} · 实付 {settlement.recovery.actualRepairPaid || "未发生"}</dd></div></dl>
+          <div>{settlement.recovery.options.map((option) => <button type="button" key={option.action} className={option.recommended ? "recommended" : ""} disabled={!option.available} onClick={() => onRecovery(option.action)}><span>{option.recommended ? "当前推荐" : option.available ? "可选择" : "不可用"}</span><strong>{option.label}</strong><small>{option.available ? option.description : option.unavailableReason}</small></button>)}</div>
+          <p>这是基于当前库存与调节账的运行建议，不是强制答案；失败页不提供付费入口。</p>
+        </section>}
+
+        {!settlement.recovery && <footer className="settlement-actions">
           <button type="button" className="water-primary" onClick={onContinue}>{success ? "放入鱼护并继续" : "按建议返回重试"}<ChevronRight size={17} /></button>
           <button type="button" onClick={onTackle}>调整</button>
           <button type="button" onClick={onCreel}>处理</button>
           <button type="button" onClick={onMove}>移动</button>
           <button type="button" onClick={onExit}>离场</button>
-        </footer>
+        </footer>}
       </section>
     </div>
   );

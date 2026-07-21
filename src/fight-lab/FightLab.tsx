@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Bug, CheckCircle2, ChevronLeft, Maximize2, MoveHorizontal, Pause, Play, RotateCcw, TriangleAlert } from "lucide-react";
-import { createFightLabState, serializeFightLabState, stepFightLab, type FightLabConfiguration } from "./createLabState";
+import { applyV7RuntimeViewToFightLab, createFightLabState, serializeFightLabState, stepFightLab, type FightLabConfiguration } from "./createLabState";
 import { FightLabCanvas } from "./FightLabCanvas";
 import type { FightLabState } from "./types";
 import { loadPendingFight, saveFightResult, type PendingFightSession } from "../game-mode/fightSession";
@@ -410,6 +410,7 @@ function createSessionFightState(
   const weightScale = Math.sqrt(Math.max(0.05, session.fish.weightKg));
   state.fish.strength = Math.min(190, 66 + weightScale * 28);
   state.fish.endurance = Math.min(2.2, 0.82 + weightScale * 0.22);
+  applyV7RuntimeViewToFightLab(state, session.runtimeView, session.riskProfile ?? "foundation");
   state.fish.maxStamina = 100 * state.fish.endurance;
   state.fish.stamina = state.fish.maxStamina;
   state.mode = "game";

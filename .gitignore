@@ -2,6 +2,8 @@ node_modules/
 dist/
 .vite/
 .venv/
+.bin/
+__pycache__/
 coverage/
 output/
 *.log
