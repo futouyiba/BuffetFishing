@@ -5,15 +5,18 @@ import type {
   Consumption,
   FishingData,
   FishSpecies,
+  FishingBehaviorProof,
   HookOptions,
   LogEntry,
   MarketTask,
+  MarketTaskKind,
   PlayerState,
   Progression,
   ProgressState,
   Strategy,
   TacklePrice,
   TackleSet,
+  VenueRouteId,
   WaterLayer,
   WeatherType
 } from "./types";
@@ -61,6 +64,7 @@ export function createInitialState(data: FishingData, random = Math.random): Pla
     activityPoints: 0,
     activityClaims: [],
     creel: [],
+    sessionEvidence: [],
     ownedTackle: {
       [firstTackle.id]: {
         id: firstTackle.id,
@@ -79,6 +83,7 @@ export function createInitialState(data: FishingData, random = Math.random): Pla
         mapMode: "terrain",
         overlays: { cover: true, points: false, hotspots: false },
         strategy: "跑刀",
+        routeId: "familiar",
         updatedAtDay: 1
       }
     },
@@ -331,7 +336,9 @@ export function hookFish(
 
   nextState = addLog(
     nextState,
-    `${fishBroadcastPrefix(fish.broadcastTier)}${options.pointName ? `${options.pointName}中鱼` : "抛竿中鱼"}：${fish.displayQuality}${fish.speciesName}，约 ${fish.weightKg}kg，进入搏鱼，成本 ${totalCost} 金币。`,
+    options.concealIdentity
+      ? `${options.pointName ? `${options.pointName}中鱼` : "抛竿中鱼"}：未知目标进入搏鱼，身份与精确量级将在上岸后揭示，成本 ${totalCost} 金币。`
+      : `${fishBroadcastPrefix(fish.broadcastTier)}${options.pointName ? `${options.pointName}中鱼` : "抛竿中鱼"}：${fish.displayQuality}${fish.speciesName}，约 ${fish.weightKg}kg，进入搏鱼，成本 ${totalCost} 金币。`,
     "catch"
   );
 
@@ -394,8 +401,9 @@ export function sellFish(data: FishingData, state: PlayerState, fishId: string):
   if (!fish) {
     return state;
   }
-  if (isFishProtectedByTask(state, fish.speciesName)) {
-    return addLog(state, `${fish.speciesName} 是当前鱼市任务目标，卖鱼按钮已禁用。`, "warning");
+  const protectionReasons = getFishProtectionReasons(state, fish);
+  if (protectionReasons.length > 0) {
+    return addLog(state, `${fish.speciesName} 已受保护：${protectionReasons.join("、")}。先解除手动锁定或保留该成果。`, "warning");
   }
   const nextState = {
     ...state,
@@ -406,20 +414,97 @@ export function sellFish(data: FishingData, state: PlayerState, fishId: string):
 }
 
 export function sellAllAvailableFish(data: FishingData, state: PlayerState): PlayerState {
-  const available = state.creel.filter((fish) => !isFishProtectedByTask(state, fish.speciesName));
+  const available = state.creel.filter((fish) => getFishProtectionReasons(state, fish).length === 0);
   if (available.length === 0) {
-    return addLog(state, "没有可出售的非任务鱼。", "warning");
+    return addLog(state, "没有可出售的未保护鱼获。", "warning");
   }
   const income = available.reduce((sum, fish) => sum + fish.price, 0);
+  const availableIds = new Set(available.map((fish) => fish.id));
   return addLog(
     {
       ...state,
       gold: state.gold + income,
-      creel: state.creel.filter((fish) => isFishProtectedByTask(state, fish.speciesName))
+      creel: state.creel.filter((fish) => !availableIds.has(fish.id))
     },
-    `批量卖出 ${available.length} 条非任务鱼，入账 ${income} 金币。`,
+    `批量卖出 ${available.length} 条未保护鱼获，LOOP 基础售价入账 ${income} 金币。`,
     "economy"
   );
+}
+
+export function toggleFishLock(state: PlayerState, fishId: string): PlayerState {
+  const fish = state.creel.find((item) => item.id === fishId);
+  if (!fish) return state;
+  const nextLocked = !fish.isLocked;
+  return addLog({
+    ...state,
+    creel: state.creel.map((item) => item.id === fishId ? { ...item, isLocked: nextLocked } : item)
+  }, `${fish.speciesName}已${nextLocked ? "手动锁定" : "解除手动锁定"}。`, "system");
+}
+
+export function toggleFishProtectionRelease(state: PlayerState, fishId: string): PlayerState {
+  const fish = state.creel.find((item) => item.id === fishId);
+  if (!fish) return state;
+  const protectionReleased = !fish.protectionReleased;
+  return addLog({
+    ...state,
+    creel: state.creel.map((item) => item.id === fishId ? { ...item, protectionReleased } : item)
+  }, `${fish.speciesName}已${protectionReleased ? "显式解除系统保护，可进入出售或交付" : "恢复系统保护"}。`, "system");
+}
+
+export function getFishProtectionReasons(state: PlayerState, fish: CaughtFish): string[] {
+  const reasons: string[] = [];
+  if (fish.isLocked) reasons.push("手动锁定");
+  if (!fish.protectionReleased) {
+    if (fish.broadcastTier === "television") reasons.push("电视鱼");
+    if (fish.broadcastTier === "superstar") reasons.push("超星");
+    if (isFishProtectedByTask(state, fish.speciesName)) reasons.push("当前订单");
+
+    if (fish.captureContext) {
+      const speciesHistory = state.sessionEvidence
+        .filter((record) => record.outcome === "landed" && record.speciesName === fish.speciesName && record.fishId)
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      const firstSpeciesFishId = speciesHistory[0]?.fishId;
+      if (firstSpeciesFishId ? firstSpeciesFishId === fish.id : !state.creel.some((item) => item.id !== fish.id && item.speciesName === fish.speciesName)) {
+        reasons.push("首次图鉴样本");
+      }
+      if (speciesHistory.length) {
+        const historicBest = Math.max(0, ...speciesHistory.map((record) => record.weightKg ?? 0));
+        const recordHolder = speciesHistory.find((record) => (record.weightKg ?? 0) === historicBest)?.fishId;
+        if (recordHolder === fish.id) reasons.push("个人纪录");
+      } else {
+        const peers = state.creel.filter((item) => item.id !== fish.id && item.speciesName === fish.speciesName);
+        if (peers.every((item) => item.weightKg < fish.weightKg)) reasons.push("个人纪录");
+      }
+
+      const contentRole = fish.captureContext.contentRole;
+      if (contentRole) {
+        const firstRoleFishId = [...state.sessionEvidence]
+          .filter((record) => record.outcome === "landed" && record.contentRole === contentRole && record.fishId)
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0]?.fishId;
+        if (firstRoleFishId === fish.id) reasons.push(contentRole === "w5-tail-candidate" ? "首次 W5 尾部样本" : "首次 W5 普通目标样本");
+      }
+    }
+  }
+  return reasons;
+}
+
+export function getCreelSaleSummary(state: PlayerState): {
+  saleable: CaughtFish[];
+  protected: Array<{ fish: CaughtFish; reasons: string[] }>;
+  totalGold: number;
+} {
+  const saleable: CaughtFish[] = [];
+  const protectedFish: Array<{ fish: CaughtFish; reasons: string[] }> = [];
+  for (const fish of state.creel) {
+    const reasons = getFishProtectionReasons(state, fish);
+    if (reasons.length > 0) protectedFish.push({ fish, reasons });
+    else saleable.push(fish);
+  }
+  return {
+    saleable,
+    protected: protectedFish,
+    totalGold: saleable.reduce((sum, fish) => sum + fish.price, 0)
+  };
 }
 
 export function buyTackle(data: FishingData, state: PlayerState, tackleId: string): PlayerState {
@@ -533,27 +618,214 @@ export function advanceDay(data: FishingData, state: PlayerState, random = Math.
 }
 
 export function completeTask(state: PlayerState, taskId: string): PlayerState {
-  const task = state.marketTasks.find((item) => item.id === taskId);
-  if (!task || task.completed) {
-    return state;
-  }
-  const matching = state.creel.filter((fish) => fish.speciesName === task.fishName);
-  if (matching.length < task.needed) {
-    return addLog(state, `${task.fishName} 数量不足，无法交付鱼市任务。`, "warning");
-  }
-  const removeIds = new Set(matching.slice(0, task.needed).map((fish) => fish.id));
-  const nextState = {
-    ...state,
-    gold: state.gold + task.rewardGold,
-    points: state.points + task.rewardPoints,
-    creel: state.creel.filter((fish) => !removeIds.has(fish.id)),
-    marketTasks: state.marketTasks.map((item) => (item.id === taskId ? { ...item, completed: true } : item))
+  return deliverMarketOrder(state, taskId);
+}
+
+export interface MarketOrderEligibility {
+  eligible: boolean;
+  label: string;
+  reason: string;
+  eligibleFish: CaughtFish[];
+  selectedFish: CaughtFish[];
+  blockedCount: number;
+  loopGold: number;
+  dailyGold: number;
+  activityPoints: number;
+  incrementRate: number;
+}
+
+export interface MarketOrderReachability {
+  reachableNow: boolean;
+  label: string;
+  reason: string;
+  ecologyChanged: boolean;
+}
+
+const DAILY_INCREMENT_RATE: Record<MarketTaskKind, number> = {
+  inventory: 0.15,
+  target: 0.28,
+  environment: 0.35,
+  behavior: 0.55,
+  expert: 0.55
+};
+
+export function fishingBehaviorProofLabel(proof: FishingBehaviorProof): string {
+  if (proof === "structure-escape") return "结构离障恢复";
+  return "近岸转向及时跟随";
+}
+
+export function getMarketOrderEligibility(state: PlayerState, task: MarketTask): MarketOrderEligibility {
+  const kind = task.kind ?? "inventory";
+  const publishedAtDay = task.publishedAtDay ?? task.day;
+  const candidates = state.creel.filter((fish) => fish.speciesName === task.fishName);
+  const eligibleFish = candidates.filter((fish) => {
+    if (task.abandoned) return false;
+    const protectedReasons = getFishProtectionReasons(state, fish).filter((reason) => reason !== "当前订单");
+    if (protectedReasons.length > 0) return false;
+    if (kind === "target" && fish.caughtAtDay < publishedAtDay) return false;
+    if (kind === "environment" && fish.captureContext?.ecologyRevision !== task.requiredRevision) return false;
+    if (kind === "behavior" || kind === "expert") {
+      return fish.caughtAtDay >= publishedAtDay && Boolean(
+        task.requiredBehavior
+        && fish.captureContext?.behaviorProofs?.includes(task.requiredBehavior)
+        && (kind !== "expert" || !task.requiredRouteId || fish.captureContext?.routeId === task.requiredRouteId)
+      );
+    }
+    return true;
+  }).sort((a, b) => a.price - b.price || a.caughtAtDay - b.caughtAtDay);
+  const selectedFish = eligibleFish.slice(0, task.needed);
+  const incrementRate = DAILY_INCREMENT_RATE[kind];
+  const loopGold = selectedFish.reduce((sum, fish) => sum + fish.price, 0);
+  const dailyGold = Math.round(loopGold * incrementRate);
+  const eligible = selectedFish.length >= task.needed;
+  const requirement = kind === "inventory"
+    ? "鱼护库存可用（允许订单发布前鱼获）"
+    : kind === "target"
+      ? `需 DAY ${publishedAtDay} 后捕获`
+      : kind === "environment"
+        ? `需生态版本 ${task.requiredRevision ?? "未指定"}`
+        : task.requiredBehavior
+          ? task.requiredRouteId
+            ? `需发布后在${marketRouteLabel(task.requiredRouteId)}捕获并证明：${fishingBehaviorProofLabel(task.requiredBehavior)}`
+            : `需发布后捕获并证明：${fishingBehaviorProofLabel(task.requiredBehavior)}`
+          : "需发布后捕获并带有指定行为证据";
+  return {
+    eligible,
+    label: eligible ? "现在可交付" : `${selectedFish.length}/${task.needed} 条符合`,
+    reason: requirement,
+    eligibleFish,
+    selectedFish,
+    blockedCount: candidates.length - eligibleFish.length,
+    loopGold,
+    dailyGold,
+    activityPoints: task.rewardPoints,
+    incrementRate
   };
-  return addLog(
-    nextState,
-    `交付 ${task.needed} 条 ${task.fishName}，获得 ${task.rewardGold} 金币与 ${task.rewardPoints} 积分。`,
-    "economy"
-  );
+}
+
+export function getMarketOrderReachability(data: FishingData, state: PlayerState, task: MarketTask): MarketOrderReachability {
+  if (task.abandoned) {
+    return {
+      reachableNow: false,
+      label: "已放弃 · 不影响基础",
+      reason: "专家委托没有连续或 DAILY 基础惩罚",
+      ecologyChanged: false
+    };
+  }
+  if (task.requiredRouteId) {
+    const activeRouteId = state.venuePlans[state.activeVenueId]?.routeId;
+    if (state.activeVenueId !== 2 || activeRouteId !== task.requiredRouteId) {
+      return {
+        reachableNow: false,
+        label: `切回${marketRouteLabel(task.requiredRouteId)}`,
+        reason: "专家委托只读取已独立证明路线上的发布后结果",
+        ecologyChanged: false
+      };
+    }
+  }
+  const currentCandidates = new Set(getWeightedFishCandidates(data, state).map((candidate) => candidate.fish.name));
+  const speciesReachable = currentCandidates.has(task.fishName);
+  const currentRevision = state.venuePlans[state.activeVenueId]?.ecologyRevision;
+  const ecologyChanged = task.kind === "environment" && Boolean(task.requiredRevision && currentRevision && task.requiredRevision !== currentRevision);
+  if (ecologyChanged) {
+    return {
+      reachableNow: false,
+      label: "环境已变化 · 可无损替换",
+      reason: `订单版本 ${task.requiredRevision}，当前版本 ${currentRevision}`,
+      ecologyChanged: true
+    };
+  }
+  if (!speciesReachable) {
+    return {
+      reachableNow: false,
+      label: "当前方案不可达",
+      reason: "切换到已解锁且能遇见该鱼的成长段或方案",
+      ecologyChanged: false
+    };
+  }
+  if (task.kind === "environment" && !task.requiredRevision) {
+    return {
+      reachableNow: false,
+      label: "等待生态快照",
+      reason: "环境订单尚未绑定接单时 revision",
+      ecologyChanged: false
+    };
+  }
+  if ((task.kind === "behavior" || task.kind === "expert") && !task.requiredBehavior) {
+    return {
+      reachableNow: false,
+      label: "等待行为模板",
+      reason: "订单尚未绑定可验证的真实行为",
+      ecologyChanged: false
+    };
+  }
+  if (task.requiredBehavior && !state.sessionEvidence.some((record) => record.behaviorProofs?.includes(task.requiredBehavior!))) {
+    return {
+      reachableNow: false,
+      label: "行为尚未独立证明",
+      reason: `先在正常 Session 中证明：${fishingBehaviorProofLabel(task.requiredBehavior)}`,
+      ecologyChanged: false
+    };
+  }
+  return {
+    reachableNow: true,
+    label: "当前方案可达",
+    reason: "当前成长段与钓组存在真实候选鱼",
+    ecologyChanged: false
+  };
+}
+
+export function deliverMarketOrder(state: PlayerState, taskId: string): PlayerState {
+  const task = state.marketTasks.find((item) => item.id === taskId);
+  if (!task || task.completed || task.abandoned) return state;
+  const eligibility = getMarketOrderEligibility(state, task);
+  if (!eligibility.eligible) {
+    return addLog(state, `${task.fishName} 订单尚不可交付：${eligibility.label}；${eligibility.reason}。`, "warning");
+  }
+  const fishIds = eligibility.selectedFish.map((fish) => fish.id);
+  const removeIds = new Set(fishIds);
+  const ledger = {
+    loopGold: eligibility.loopGold,
+    dailyGold: eligibility.dailyGold,
+    activityPoints: eligibility.activityPoints,
+    fishIds,
+    completedAtDay: state.currentDay
+  };
+  return addLog({
+    ...state,
+    gold: state.gold + ledger.loopGold + ledger.dailyGold,
+    activityPoints: Math.min(100, state.activityPoints + ledger.activityPoints),
+    creel: state.creel.filter((fish) => !removeIds.has(fish.id)),
+    marketTasks: state.marketTasks.map((item) => item.id === taskId ? { ...item, completed: true, ledger } : item)
+  }, `订单交付：LOOP ${ledger.loopGold} + DAILY ${ledger.dailyGold}；活跃度另计 +${ledger.activityPoints}。`, "economy");
+}
+
+export function replaceMarketOrder(data: FishingData, state: PlayerState, taskId: string): PlayerState {
+  const task = state.marketTasks.find((item) => item.id === taskId);
+  if (!task || task.completed || task.abandoned) return state;
+  if (task.kind === "expert") {
+    return addLog(state, "专家委托不占基础替换次数；可以直接无惩罚放弃。", "system");
+  }
+  const currentRevision = state.venuePlans[state.activeVenueId]?.ecologyRevision;
+  const ecologyChanged = task.kind === "environment" && Boolean(task.requiredRevision && currentRevision && task.requiredRevision !== currentRevision);
+  if (!ecologyChanged && state.marketReplacementDay === state.currentDay) {
+    return addLog(state, "今日一次免费订单替换已经使用。", "warning");
+  }
+  const usedNames = new Set(state.marketTasks.filter((item) => item.id !== taskId).map((item) => item.fishName));
+  const replacement = getWeightedFishCandidates(data, state)
+    .map((candidate) => candidate.fish)
+    .find((fish) => !usedNames.has(fish.name) && fish.name !== task.fishName);
+  if (!replacement) return addLog(state, "当前没有可用的替换订单。", "warning");
+  return addLog({
+    ...state,
+    marketReplacementDay: ecologyChanged ? state.marketReplacementDay : state.currentDay,
+    marketTasks: state.marketTasks.map((item) => item.id === taskId ? {
+      ...item,
+      fishName: replacement.name,
+      requiredRevision: item.kind === "environment" ? state.venuePlans[state.activeVenueId]?.ecologyRevision : item.requiredRevision,
+      replacementUsed: true
+    } : item)
+  }, `${ecologyChanged ? "环境变化无损" : "免费"}替换订单：${task.fishName} → ${replacement.name}。`, "system");
 }
 
 export function clearLogs(state: PlayerState): PlayerState {
@@ -573,22 +845,81 @@ export function estimateHourlyNet(data: FishingData, state: PlayerState): number
 }
 
 export function isFishProtectedByTask(state: PlayerState, speciesName: string): boolean {
-  return state.marketTasks.some((task) => !task.completed && task.fishName === speciesName);
+  return state.marketTasks.some((task) => !task.completed && !task.abandoned && task.fishName === speciesName);
+}
+
+export function abandonExpertOrder(state: PlayerState, taskId: string): PlayerState {
+  const task = state.marketTasks.find((item) => item.id === taskId);
+  if (!task || task.kind !== "expert" || task.completed || task.abandoned) return state;
+  return addLog({
+    ...state,
+    marketTasks: state.marketTasks.map((item) => item.id === taskId ? { ...item, abandoned: true } : item)
+  }, `已放弃专家委托：${task.fishName}；不影响基础 DAILY、活跃或连续记录。`, "system");
 }
 
 export function createDailyTasks(data: FishingData, state: PlayerState, random = Math.random): MarketTask[] {
-  const unlockedMax = Math.max(1, Math.min(MAX_SPOTS, getUnlockedSpotCount(state)));
-  const pool = data.fish_species.filter((fish) => fish.weight_segment <= unlockedMax + 1);
-  const selected = [...pool].sort(() => random() - 0.5).slice(0, 3);
-  return selected.map((fish, index) => ({
+  const pool = getWeightedFishCandidates(data, state).map((candidate) => candidate.fish);
+  const selectable = [...pool];
+  const selected: FishSpecies[] = [];
+  while (selectable.length > 0 && selected.length < 3) {
+    const index = Math.min(selectable.length - 1, Math.floor(random() * selectable.length));
+    selected.push(...selectable.splice(index, 1));
+  }
+  const learnedBehavior = state.sessionEvidence
+    .flatMap((record) => record.behaviorProofs ?? [])
+    .find((proof, index, proofs) => proofs.indexOf(proof) === index);
+  const kinds: MarketTaskKind[] = ["inventory", "target", learnedBehavior ? "behavior" : "environment"];
+  const baseTasks = selected.map((fish, index) => ({
     id: `task-${state.currentDay}-${index}-${fish.name}`,
     day: state.currentDay,
+    kind: kinds[index],
     fishName: fish.name,
-    needed: index === 0 ? 1 : 2,
+    needed: index === 0 || kinds[index] === "behavior" || kinds[index] === "expert" ? 1 : 2,
     rewardGold: Math.max(80, fish.expected_value * (index + 2)),
     rewardPoints: 40 + index * 30,
-    completed: false
+    completed: false,
+    publishedAtDay: state.currentDay,
+    requiredRevision: kinds[index] === "environment" ? state.venuePlans[state.activeVenueId]?.ecologyRevision : undefined,
+    requiredBehavior: kinds[index] === "behavior" ? learnedBehavior : undefined,
+    replacementUsed: false
   }));
+  const expertProof = findExpertRouteProof(state);
+  if (!expertProof) return baseTasks;
+  const expertFish = data.fish_species.find((fish) => fish.name === expertProof.speciesName) ?? selected[0];
+  if (!expertFish) return baseTasks;
+  return [...baseTasks, {
+    id: `task-${state.currentDay}-expert-${expertProof.routeId}-${expertFish.name}`,
+    day: state.currentDay,
+    kind: "expert",
+    fishName: expertFish.name,
+    needed: 1,
+    rewardGold: Math.max(120, expertFish.expected_value * 4),
+    rewardPoints: 30,
+    completed: false,
+    publishedAtDay: state.currentDay,
+    requiredBehavior: expertProof.behavior,
+    requiredRouteId: expertProof.routeId,
+    optional: true,
+    abandoned: false,
+    replacementUsed: false
+  }];
+}
+
+function findExpertRouteProof(state: PlayerState): { routeId: VenueRouteId; behavior: FishingBehaviorProof; speciesName: string } | null {
+  for (const routeId of ["open-lure", "cover-attack"] as const) {
+    const landed = state.sessionEvidence.filter((record) => record.venueId === 2 && record.routeId === routeId && record.outcome === "landed");
+    if (landed.length < 2) continue;
+    const proofRecord = landed.find((record) => record.behaviorProofs?.length && record.speciesName);
+    const behavior = proofRecord?.behaviorProofs?.[0];
+    if (proofRecord?.speciesName && behavior) return { routeId, behavior, speciesName: proofRecord.speciesName };
+  }
+  return null;
+}
+
+function marketRouteLabel(routeId: VenueRouteId): string {
+  if (routeId === "open-lure") return "开阔边缘路亚";
+  if (routeId === "cover-attack") return "遮蔽物猛攻";
+  return "熟悉鱼经营";
 }
 
 export function getUnlockedSpotCount(state: PlayerState): number {

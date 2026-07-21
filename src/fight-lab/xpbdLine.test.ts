@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   createFightLabState,
   stepFightLab,
+  stepSpatialEvent,
   updateFightOutcome,
+  updatePrimaryRisk,
   updateRodLoadAndSkill
 } from "./createLabState";
 import type { FightLabState } from "./types";
@@ -231,6 +233,143 @@ describe("XPBD fishing line", () => {
     rodBroken.rod.loadRatio = 1.1;
     updateFightOutcome(rodBroken, rodBroken.fight.rodBreakGraceSeconds);
     expect(rodBroken.fight.outcome).toBe("rod-broken");
+  });
+
+  it("surfaces W5 jump slack as one actionable primary risk", () => {
+    const state = createFightLabState();
+    state.spatial.profile = "w5-open";
+    for (let index = 0; index < 390; index += 1) stepFightLab(state, 1 / 120);
+
+    expect(state.spatial.event).toBe("jump");
+    expect(state.spatial.jumpHeight).toBeGreaterThan(0);
+    expect(state.spatial.primaryRisk).toBe("jump-slack");
+    expect(state.spatial.primaryAction).toContain("收紧余线");
+  });
+
+  it("reduces W5 jump slack when the player follows the angle and reels", () => {
+    const passive = createFightLabState();
+    const responsive = createFightLabState();
+    for (const state of [passive, responsive]) {
+      state.spatial.profile = "w5-open";
+      state.fight.openingGraceSeconds = 2.65;
+      state.fight.slackGraceSeconds = 10;
+    }
+    responsive.controls.reeling = true;
+    responsive.controls.rodAxis = 1;
+
+    for (let index = 0; index < 390; index += 1) {
+      stepFightLab(passive, 1 / 120);
+      stepFightLab(responsive, 1 / 120);
+    }
+
+    expect(passive.spatial.event).toBe("jump");
+    expect(responsive.spatial.event).toBe("jump");
+    expect(responsive.fight.slackSeconds).toBeLessThan(passive.fight.slackSeconds);
+  });
+
+  it("surfaces nearshore slack as a distinct primary risk", () => {
+    const state = createFightLabState();
+    state.spatial.profile = "w5-open";
+    state.fish.x = 400;
+    state.line.tension = state.line.minimumHookTension;
+    state.line.slackRatio = 0.16;
+    updatePrimaryRisk(state);
+
+    expect(state.spatial.primaryRisk).toBe("nearshore-slack");
+    expect(state.spatial.primaryAction).toContain("保持跟随");
+  });
+
+  it("turns nearshore slack into a real one-shot direction event", () => {
+    const state = createFightLabState();
+    state.spatial.profile = "w5-open";
+    state.elapsedMs = 1_000;
+    state.fish.x = 420;
+    state.fish.y = 280;
+
+    stepSpatialEvent(state, 1 / 120);
+    updatePrimaryRisk(state);
+
+    expect(state.spatial.event).toBe("nearshore-turn");
+    expect(state.spatial.nearshoreTurnTriggered).toBe(true);
+    expect(state.fish.velocityX).toBeLessThanOrEqual(-54);
+    expect(state.spatial.primaryRisk).toBe("nearshore-slack");
+    expect(state.spatial.primaryAction).toContain("横向跟随");
+  });
+
+  it("records sustained nearshore follow separately from a passive turn", () => {
+    const passive = createFightLabState();
+    const responsive = createFightLabState();
+    for (const state of [passive, responsive]) {
+      state.spatial.profile = "w5-open";
+      state.elapsedMs = 1_000;
+      state.fish.x = 420;
+      state.fish.y = 280;
+      state.line.slackRatio = 0.08;
+    }
+    responsive.controls.reeling = true;
+    responsive.controls.moveAxis = -1;
+    responsive.controls.rodAxis = 1;
+
+    for (let index = 0; index < 54; index += 1) {
+      stepSpatialEvent(passive, 1 / 120);
+      stepSpatialEvent(responsive, 1 / 120);
+    }
+    updatePrimaryRisk(passive);
+    updatePrimaryRisk(responsive);
+
+    expect(passive.spatial.nearshoreResponseSeconds).toBe(0);
+    expect(responsive.spatial.nearshoreResponseSeconds).toBeGreaterThanOrEqual(0.44);
+    expect(passive.line.restLength).toBeGreaterThan(responsive.line.restLength + 60);
+    expect(responsive.spatial.secondaryTrend).toContain("跟随");
+    expect(passive.spatial.secondaryTrend).toContain("余线");
+  });
+
+  it("rewards sustained lateral structure control with a visible escape window", () => {
+    const passive = createFightLabState();
+    const responsive = createFightLabState();
+    for (const state of [passive, responsive]) {
+      state.spatial.profile = "w5-cover";
+      state.elapsedMs = 6_000;
+      state.spatial.event = "cover-approach";
+      state.fish.x = state.spatial.structureX - 10;
+      state.fish.y = state.spatial.structureY;
+      state.line.tension = state.line.breakTension * 0.5;
+    }
+    responsive.controls.moveAxis = -1;
+    responsive.controls.rodAxis = 1;
+
+    stepSpatialEvent(passive, 0.5);
+    stepSpatialEvent(responsive, 0.5);
+    expect(responsive.spatial.frictionWear).toBeLessThan(passive.spatial.frictionWear);
+
+    stepSpatialEvent(responsive, 0.5);
+    updatePrimaryRisk(responsive);
+    expect(responsive.spatial.structureContact).toBe(false);
+    expect(responsive.spatial.event).toBe("recover");
+    expect(responsive.spatial.structureEscapeProgress).toBe(1);
+    expect(responsive.spatial.structureEscapes).toBe(1);
+    expect(responsive.spatial.primaryRisk).toBe("recover-window");
+    expect(responsive.spatial.primaryAction).toContain("稳定收线");
+  });
+
+  it("keeps jump slack and structure friction as distinct failure causes", () => {
+    const jump = createFightLabState();
+    jump.elapsedMs = jump.fight.openingGraceSeconds * 1000 + 1;
+    jump.spatial.profile = "w5-open";
+    jump.spatial.event = "jump";
+    jump.line.tension = 0;
+    jump.fight.slackSeconds = jump.fight.slackGraceSeconds;
+    updateFightOutcome(jump, 1 / 120);
+    expect(jump.fight.outcome).toBe("unhooked");
+    expect(jump.spatial.failureCause).toBe("jump-slack");
+
+    const cover = createFightLabState();
+    cover.spatial.profile = "w5-cover";
+    cover.spatial.structureContact = true;
+    cover.spatial.frictionWear = 1;
+    updateFightOutcome(cover, 1 / 120);
+    expect(cover.fight.outcome).toBe("line-broken");
+    expect(cover.spatial.failureCause).toBe("structure-friction");
   });
 
   it("separates rod power, action, and maximum tension responsibilities", () => {

@@ -8,6 +8,7 @@ export type FishSurfaceQuality = "不达标" | "达标";
 export type FishBroadcastTier = "none" | "television" | "superstar";
 export type LegacyFishQuality = "普通" | "良品" | "稀有" | "传奇";
 export type VenueMapMode = "terrain" | "substrate" | "temperature";
+export type VenueRouteId = "familiar" | "open-lure" | "cover-attack";
 
 export interface WeightSegment {
   id: number;
@@ -156,6 +157,25 @@ export interface OwnedTackle {
   purchasedAtDay: number;
 }
 
+export type FishingBehaviorProof = "nearshore-follow" | "structure-escape";
+export type FishContentRole = "w5-standard-candidate" | "w5-tail-candidate";
+
+export interface CatchContext {
+  evidenceRecordId: string;
+  venueId: number;
+  venueName: string;
+  pointName: string;
+  routeId: VenueRouteId;
+  routeLabel: string;
+  ecologyRevision: string;
+  ecologyPhase: string;
+  tackleId: string;
+  contentRole?: FishContentRole;
+  behaviorProofs?: FishingBehaviorProof[];
+  primaryContribution: string;
+  contributionFactors: string[];
+}
+
 export interface CaughtFish {
   id: string;
   speciesName: string;
@@ -175,16 +195,79 @@ export interface CaughtFish {
   tempPref: TempPref;
   caughtAtDay: number;
   caughtAt: string;
+  /** 玩家手动保护；系统保护原因由鱼获身份、纪录、任务与首次样本动态推导。 */
+  isLocked?: boolean;
+  /** 玩家显式解除身份、纪录或任务保护后为 true；不影响手动锁定。 */
+  protectionReleased?: boolean;
+  /** 冒险模式上岸后写入，用于鱼护与生涯回看同一份作钓证据。 */
+  captureContext?: CatchContext;
+}
+
+export type SessionEvidenceOutcome = "landed" | "failed";
+
+export interface SessionEvidenceRecord {
+  id: string;
+  outcome: SessionEvidenceOutcome;
+  venueId: number;
+  venueName: string;
+  pointName: string;
+  routeId: VenueRouteId;
+  routeLabel: string;
+  ecologyRevision: string;
+  ecologyPhase: string;
+  tackleId: string;
+  contentRole?: FishContentRole;
+  behaviorProofs?: FishingBehaviorProof[];
+  fishId?: string;
+  speciesName?: string;
+  weightKg?: number;
+  displayQuality?: FishSurfaceQuality;
+  broadcastTier?: FishBroadcastTier;
+  failureType?: string;
+  primaryCause?: string;
+  primaryContribution: string;
+  contributionFactors: string[];
+  nextAction: string;
+  elapsedSeconds?: number;
+  /** Session 本身的可循环价值与成本，不混入任务或首次奖励。 */
+  sessionLoopValue?: number;
+  sessionCost?: number;
+  sessionNetLoop?: number;
+  oneTimeRewardGold?: number;
+  createdAtDay: number;
+  createdAt: string;
+}
+
+export type MarketTaskKind = "inventory" | "target" | "environment" | "behavior" | "expert";
+
+export interface MarketTaskLedger {
+  loopGold: number;
+  dailyGold: number;
+  activityPoints: number;
+  fishIds: string[];
+  completedAtDay: number;
 }
 
 export interface MarketTask {
   id: string;
   day: number;
+  kind?: MarketTaskKind;
   fishName: string;
   needed: number;
   rewardGold: number;
   rewardPoints: number;
   completed: boolean;
+  publishedAtDay?: number;
+  requiredRevision?: string;
+  requiredBehavior?: FishingBehaviorProof;
+  /** 专家委托绑定已经独立证明的内容路线；基础三单不使用。 */
+  requiredRouteId?: VenueRouteId;
+  /** 额外订单不计入 DAILY 基础 3 选 2。 */
+  optional?: boolean;
+  /** 专家委托可无惩罚放弃，并保留可追溯状态。 */
+  abandoned?: boolean;
+  replacementUsed?: boolean;
+  ledger?: MarketTaskLedger;
 }
 
 export interface ProgressState {
@@ -204,6 +287,13 @@ export interface VenuePlan {
     hotspots: boolean;
   };
   strategy: Strategy;
+  /** 跨钓法的内容路线；与底层跑刀/稳健/猛攻结算策略分开。 */
+  routeId: VenueRouteId;
+  /** 保存计划时采用的场级生态与证据版本。 */
+  ecologyRevision?: string;
+  ecologyPhase?: string;
+  evidenceSummary?: string;
+  nextAction?: string;
   updatedAtDay: number;
 }
 
@@ -226,6 +316,8 @@ export interface PlayerState {
   activityPoints: number;
   activityClaims: number[];
   creel: CaughtFish[];
+  /** 最近的成功与失败复盘；是生涯证据和鱼获 captureContext 的共同事实源。 */
+  sessionEvidence: SessionEvidenceRecord[];
   ownedTackle: Record<string, OwnedTackle>;
   currentDay: number;
   currentWeather: WeatherType;
@@ -242,6 +334,8 @@ export interface PlayerState {
   autoFishing: boolean;
   /** 当天已结算的区域通行；同一出钓日内切换钓场不重复扣票。 */
   outingPassDay?: number;
+  /** DAILY 订单每日一次免费替换的使用日期。 */
+  marketReplacementDay?: number;
 }
 
 export interface CastResult {
@@ -254,6 +348,8 @@ export interface HookOptions {
   waterLayer?: WaterLayer;
   qualityBonus?: number;
   pointName?: string;
+  /** 原子中鱼会话只记录未知目标，避免在日志中提前泄露身份。 */
+  concealIdentity?: boolean;
 }
 
 export interface ValidationResult {

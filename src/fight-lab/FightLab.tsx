@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Bug, ChevronLeft, Maximize2, Pause, Play, RotateCcw } from "lucide-react";
+import { Activity, Bug, CheckCircle2, ChevronLeft, Maximize2, MoveHorizontal, Pause, Play, RotateCcw, TriangleAlert } from "lucide-react";
 import { createFightLabState, serializeFightLabState, stepFightLab, type FightLabConfiguration } from "./createLabState";
 import { FightLabCanvas } from "./FightLabCanvas";
 import type { FightLabState } from "./types";
@@ -100,7 +100,16 @@ export function FightLab() {
     const session = pendingFightRef.current;
     if (!session || snapshot.fight.outcome === "active" || resultWrittenRef.current) return;
     resultWrittenRef.current = true;
-    saveFightResult(session, snapshot.fight.outcome);
+    saveFightResult(session, snapshot.fight.outcome, snapshot.spatial.failureCause, {
+      elapsedSeconds: Number((snapshot.elapsedMs / 1000).toFixed(1)),
+      primaryRisk: snapshot.spatial.primaryRisk,
+      remainingFishStaminaPercent: Math.round(snapshot.fish.stamina / Math.max(1, snapshot.fish.maxStamina) * 100),
+      frictionWearPercent: Math.round(snapshot.spatial.frictionWear * 100),
+      structureEscapes: snapshot.spatial.structureEscapes,
+      nearshoreTurnTriggered: snapshot.spatial.nearshoreTurnTriggered,
+      nearshoreResponseSeconds: Number(snapshot.spatial.nearshoreResponseSeconds.toFixed(2)),
+      nearshoreSlackPeakPercent: Math.round(snapshot.spatial.nearshoreSlackPeak * 100)
+    });
   }, [snapshot.fight.outcome]);
 
   useEffect(() => {
@@ -183,20 +192,17 @@ export function FightLab() {
   };
 
   return (
-    <main className="fight-lab-shell">
+    <main className={`fight-lab-shell ${pendingFightRef.current ? "session-mode" : ""}`}>
       <header className="fight-lab-header">
         <div>
-          <a className="lab-back-link" href={pendingFightRef.current ? "#game" : "#simulator"}>
-            <ChevronLeft size={16} /> {pendingFightRef.current ? "返回钓场" : "返回成长模拟器"}
-          </a>
+          {pendingFightRef.current ? <span className="lab-session-lock">原子搏鱼会话 · 结果后返回原点位</span> : <a className="lab-back-link" href="#simulator"><ChevronLeft size={16} /> 返回成长模拟器</a>}
           <p className="eyebrow">PHYSICS VERTICAL SLICE</p>
-          <h1>{pendingFightRef.current ? `搏鱼 · ${pendingFightRef.current.fish.speciesName}` : "搏鱼实验室"}</h1>
-          <p>{pendingFightRef.current ? `${pendingFightRef.current.pointName}中鱼，${pendingFightRef.current.fish.weightKg}kg；控制张力，把它带回岸边。` : "先建立可观测、可重复的物理试验场，再逐步接入鱼线、鱼竿与搏鱼操作。"}</p>
+          <h1>{pendingFightRef.current ? "搏鱼 · 未知目标" : "搏鱼实验室"}</h1>
+          <p>{pendingFightRef.current ? `${pendingFightRef.current.pointName}中鱼；根据方向与主风险控制张力，身份将在上岸后揭示。` : "先建立可观测、可重复的物理试验场，再逐步接入鱼线、鱼竿与搏鱼操作。"}</p>
+          {pendingFightRef.current?.strikeQuality && <span className={`lab-strike-feedback ${pendingFightRef.current.strikeQuality}`}>刺鱼反馈 · {strikeQualityLabel(pendingFightRef.current.strikeQuality)} · {pendingFightRef.current.strikeTimingMs ?? 0} ms</span>}
         </div>
         <div className="lab-header-actions">
-          <button type="button" className="secondary-button compact" onClick={() => setMode(snapshot.mode === "debug" ? "game" : "debug")}>
-            <Bug size={15} /> {snapshot.mode === "debug" ? "关闭调试显示" : "打开调试显示"}
-          </button>
+          {!pendingFightRef.current && <button type="button" className="secondary-button compact" onClick={() => setMode(snapshot.mode === "debug" ? "game" : "debug")}><Bug size={15} /> {snapshot.mode === "debug" ? "关闭调试显示" : "打开调试显示"}</button>}
           <button type="button" className="icon-button" title="全屏（F）" onClick={() => void document.documentElement.requestFullscreen?.()}>
             <Maximize2 size={17} />
           </button>
@@ -247,11 +253,20 @@ export function FightLab() {
             fish={snapshot.fish}
             rodTipTension={snapshot.line.rodTipTension}
             fishEndpointTension={snapshot.line.fishEndpointTension}
+            sessionMode={Boolean(pendingFightRef.current)}
           />
+          {snapshot.spatial.profile !== "foundation" && snapshot.spatial.primaryRisk !== "steady" && snapshot.fight.outcome === "active" && (
+            <section className={`fight-primary-risk risk-${snapshot.spatial.primaryRisk}`} role="status" aria-live="polite">
+              {snapshot.spatial.primaryRisk === "recover-window" ? <CheckCircle2 size={21} /> : snapshot.spatial.primaryRisk === "cover-threat" || snapshot.spatial.primaryRisk === "structure-friction" ? <MoveHorizontal size={21} /> : <TriangleAlert size={21} />}
+              <div><strong>{snapshot.spatial.primaryLabel}</strong><span>{snapshot.spatial.primaryAction}</span></div>
+              <small>{snapshot.spatial.secondaryTrend}</small>
+            </section>
+          )}
           {snapshot.fight.outcome !== "active" && (
             <div className={`fight-result-overlay ${snapshot.fight.outcome}`}>
               <span>{outcomeLabel(snapshot.fight.outcome).eyebrow}</span>
               <strong>{outcomeLabel(snapshot.fight.outcome).title}</strong>
+              {snapshot.spatial.failureCause && <p>{fightCauseCopy(snapshot.spatial.failureCause)}</p>}
               {pendingFightRef.current ? (
                 <a className="primary-button" href="#game"><ChevronLeft size={16} /> 返回钓场结算</a>
               ) : (
@@ -397,7 +412,24 @@ function createSessionFightState(
   state.fish.endurance = Math.min(2.2, 0.82 + weightScale * 0.22);
   state.fish.maxStamina = 100 * state.fish.endurance;
   state.fish.stamina = state.fish.maxStamina;
+  state.mode = "game";
+  state.spatial.profile = session.riskProfile ?? "foundation";
+  if (state.spatial.profile !== "foundation") {
+    state.fight.openingGraceSeconds = 2.65;
+    state.fight.slackGraceSeconds = 1.05;
+  }
+  if (session.strikeQuality) {
+    state.fight.strikeQuality = session.strikeQuality;
+    state.fight.strikeTimingMs = session.strikeTimingMs ?? 0;
+    state.fight.slackGraceSeconds *= session.strikeQuality === "firm" ? 1.18 : session.strikeQuality === "shallow" ? 0.82 : 1;
+  }
   return state;
+}
+
+function strikeQualityLabel(quality: NonNullable<PendingFightSession["strikeQuality"]>) {
+  if (quality === "firm") return "牢固";
+  if (quality === "shallow") return "浅钩";
+  return "正常";
 }
 
 function MetricRow({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
@@ -412,17 +444,19 @@ function MetricRow({ label, value, accent = false }: { label: string; value: str
 function FishTelemetryCard({
   fish,
   rodTipTension,
-  fishEndpointTension
+  fishEndpointTension,
+  sessionMode
 }: {
   fish: FightLabState["fish"];
   rodTipTension: number;
   fishEndpointTension: number;
+  sessionMode: boolean;
 }) {
   const staminaRatio = Math.max(0, Math.min(1, fish.stamina / Math.max(1, fish.maxStamina)));
   return (
     <section className="fish-telemetry-card" aria-label="鱼体实时数据">
       <div className="fish-telemetry-heading">
-        <span>鱼体实时数据</span>
+        <span>{sessionMode ? "搏鱼状态" : "鱼体实时数据"}</span>
         <strong>{behaviorLabel(fish.behavior)}</strong>
       </div>
       <div className="fish-stamina-heading">
@@ -430,16 +464,22 @@ function FishTelemetryCard({
         <strong>{fish.stamina.toFixed(1)} / {fish.maxStamina.toFixed(1)}</strong>
       </div>
       <div className="fish-stamina-track"><span style={{ width: `${staminaRatio * 100}%` }} /></div>
-      <div className="fish-force-grid">
-        <TelemetryDatum label="鱼主动发力" value={fish.outputForce.toFixed(1)} />
-        <TelemetryDatum
-          label="发力方向"
-          value={formatDirection(fish.forceDirectionX, fish.forceDirectionY, fish.forceDirectionDeg)}
-        />
-        <TelemetryDatum label="线对鱼作用力" value={fish.lineForce.toFixed(1)} />
-        <TelemetryDatum label="竿尖线拉力" value={rodTipTension.toFixed(1)} />
-      </div>
-      <small>鱼端约束 {fishEndpointTension.toFixed(1)} × 传力系数 0.32</small>
+      {sessionMode ? (
+        <div className="fish-force-grid session-summary">
+          <TelemetryDatum label="鱼方向" value={formatDirection(fish.forceDirectionX, fish.forceDirectionY, fish.forceDirectionDeg)} />
+          <TelemetryDatum label="张力趋势" value={rodTipTension < 24 ? "下坠" : rodTipTension > 340 ? "过高" : "可控"} />
+        </div>
+      ) : (
+        <>
+          <div className="fish-force-grid">
+            <TelemetryDatum label="鱼主动发力" value={fish.outputForce.toFixed(1)} />
+            <TelemetryDatum label="发力方向" value={formatDirection(fish.forceDirectionX, fish.forceDirectionY, fish.forceDirectionDeg)} />
+            <TelemetryDatum label="线对鱼作用力" value={fish.lineForce.toFixed(1)} />
+            <TelemetryDatum label="竿尖线拉力" value={rodTipTension.toFixed(1)} />
+          </div>
+          <small>鱼端约束 {fishEndpointTension.toFixed(1)} × 传力系数 0.32</small>
+        </>
+      )}
     </section>
   );
 }
@@ -461,6 +501,14 @@ function behaviorLabel(behavior: FightLabState["fish"]["behavior"]): string {
   if (behavior === "burst") return "爆发";
   if (behavior === "recover") return "恢复";
   return "巡游";
+}
+
+function fightCauseCopy(cause: NonNullable<FightLabState["spatial"]["failureCause"]>) {
+  if (cause === "jump-slack") return "跃水后余线未及时收紧，钩牢持续下降。";
+  if (cause === "structure-friction") return "钻障后钓线持续接触结构并磨断。";
+  if (cause === "nearshore-slack") return "近岸转向时没有保持跟随，余线导致脱钩。";
+  if (cause === "rod-overload") return "鱼竿持续超过承载边界。";
+  return "张力持续超过鱼线承载边界。";
 }
 
 function TensionGauge({

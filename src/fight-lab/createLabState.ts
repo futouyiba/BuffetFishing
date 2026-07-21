@@ -58,6 +58,7 @@ const REFERENCE_SPOOL_RADIUS = 0.018;
 const LINE_PIXELS_PER_METER = 52;
 const DRAG_PAYOUT_RATE = 72;
 const MAX_DRAG_PAYOUT_SPEED = 96;
+const NEARSHORE_UNMANAGED_SLACK_RATE = 160;
 const ROD_LINE_COUPLING_RELAXATION = 0.62;
 const FISH_LINE_FORCE_TRANSFER = 0.32;
 const ROD_MAX_BEND_ANGLE = Math.PI * 0.68;
@@ -194,6 +195,31 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
       relativeLoad: 0,
       fatigueRate: 0
     },
+    spatial: {
+      profile: "foundation",
+      event: "steady",
+      eventElapsed: 0,
+      jumpHeight: 0,
+      structureX: 820,
+      structureY: 350,
+      structureRadius: 75,
+      structureDistance: 999,
+      structureContact: false,
+      structureContactSeconds: 0,
+      structureEscapeProgress: 0,
+      structureEscapeUntilMs: 0,
+      structureEscapes: 0,
+      frictionWear: 0,
+      nearshoreTurnTriggered: false,
+      nearshoreTurnDirection: 1,
+      nearshoreResponseSeconds: 0,
+      nearshoreSlackPeak: 0,
+      primaryRisk: "steady",
+      primaryLabel: "张力稳定",
+      primaryAction: "根据鱼的方向稳定收线",
+      secondaryTrend: "暂无迫近失败",
+      failureCause: undefined
+    },
     fight: {
       outcome: "active",
       overTensionSeconds: 0,
@@ -206,7 +232,9 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
       breakGraceSeconds: 0.32,
       rodBreakGraceSeconds: 0.35,
       slackGraceSeconds: 1.35,
-      landingHoldSeconds: 1.1
+      landingHoldSeconds: 1.1,
+      strikeQuality: "normal",
+      strikeTimingMs: 0
     },
     performance: {
       fps: 60,
@@ -224,6 +252,7 @@ export function stepFightLab(state: FightLabState, dtSeconds: number): void {
   state.elapsedMs += dtSeconds * 1000;
   stepPlayerControls(state, dtSeconds);
   stepFish(state, dtSeconds);
+  stepSpatialEvent(state, dtSeconds);
   const stepStartDeflection = state.rod.deflection;
   let coupledTension = state.line.tension;
   updateRodGeometry(state, dtSeconds, coupledTension, stepStartDeflection);
@@ -233,6 +262,7 @@ export function stepFightLab(state: FightLabState, dtSeconds: number): void {
   });
   updateFishForceTelemetry(state);
   updateRodLoadAndSkill(state, dtSeconds);
+  updatePrimaryRisk(state);
   updateFightOutcome(state, dtSeconds);
 }
 
@@ -249,7 +279,13 @@ export function updateFightOutcome(state: FightLabState, dtSeconds: number): voi
   const openingGraceActive = state.elapsedMs < fight.openingGraceSeconds * 1000;
   const slackRisk = !openingGraceActive && state.line.tension < state.line.minimumHookTension ? 1 : 0;
   const fluctuationRisk = clamp((Math.abs(state.line.tensionRate) - 520) / 1100, 0, 0.35);
-  const baseRiskRate = Math.max(slackRisk, fluctuationRisk);
+  const jumpResponse = state.controls.reeling && Math.abs(state.controls.rodAxis) > 0
+    ? 0.35
+    : state.controls.reeling
+      ? 0.62
+      : 1;
+  const jumpRisk = state.spatial.event === "jump" ? 0.82 * jumpResponse : 0;
+  const baseRiskRate = Math.max(slackRisk, fluctuationRisk, jumpRisk);
   const finalRiskRate = state.rod.fullBendSkillActive
     ? baseRiskRate * (1 - FULL_BEND_STABILITY_REDUCTION)
     : baseRiskRate;
@@ -269,12 +305,26 @@ export function updateFightOutcome(state: FightLabState, dtSeconds: number): voi
   if (controlledLanding) fight.landingProgress += dtSeconds;
   else fight.landingProgress = Math.max(0, fight.landingProgress - dtSeconds * 1.5);
 
-  if (fight.overTensionSeconds >= fight.breakGraceSeconds) fight.outcome = "line-broken";
+  if (state.spatial.frictionWear >= 1) fight.outcome = "line-broken";
+  else if (fight.overTensionSeconds >= fight.breakGraceSeconds) fight.outcome = "line-broken";
   else if (fight.rodOverloadSeconds >= fight.rodBreakGraceSeconds) fight.outcome = "rod-broken";
   else if (fight.slackSeconds >= fight.slackGraceSeconds) fight.outcome = "unhooked";
   else if (fight.landingProgress >= fight.landingHoldSeconds) fight.outcome = "landed";
 
-  if (fight.outcome !== "active") state.paused = true;
+  if (fight.outcome !== "active") {
+    if (fight.outcome === "line-broken") {
+      state.spatial.failureCause = state.spatial.frictionWear >= 1 ? "structure-friction" : "over-tension";
+    } else if (fight.outcome === "rod-broken") {
+      state.spatial.failureCause = "rod-overload";
+    } else if (fight.outcome === "unhooked") {
+      state.spatial.failureCause = state.spatial.event === "jump"
+        ? "jump-slack"
+        : state.spatial.event === "nearshore-turn" || state.spatial.primaryRisk === "nearshore-slack"
+          ? "nearshore-slack"
+          : undefined;
+    }
+    state.paused = true;
+  }
 }
 
 function stepPlayerControls(state: FightLabState, dtSeconds: number): void {
@@ -378,6 +428,176 @@ function stepFish(state: FightLabState, dtSeconds: number): void {
   fish.y += fish.velocityY * dtSeconds;
 
   constrainFishToWater(fish);
+}
+
+export function stepSpatialEvent(state: FightLabState, dtSeconds: number): void {
+  const spatial = state.spatial;
+  if (spatial.profile === "foundation") {
+    spatial.event = "steady";
+    spatial.eventElapsed = 0;
+    spatial.jumpHeight = 0;
+    spatial.structureContact = false;
+    spatial.structureContactSeconds = 0;
+    spatial.structureEscapeProgress = 0;
+    spatial.structureDistance = 999;
+    spatial.frictionWear = Math.max(0, spatial.frictionWear - dtSeconds * 0.08);
+    return;
+  }
+
+  const cycleSeconds = (state.elapsedMs / 1000) % 11;
+  const escapeRecoveryActive = state.elapsedMs < spatial.structureEscapeUntilMs;
+  const continuingNearshoreTurn = spatial.event === "nearshore-turn" && spatial.eventElapsed < 1.35;
+  let nextEvent: FightLabState["spatial"]["event"] = continuingNearshoreTurn
+    ? "nearshore-turn"
+    : escapeRecoveryActive
+      ? "recover"
+      : cycleSeconds >= 2.7 && cycleSeconds < 4.15
+    ? "jump"
+    : spatial.profile === "w5-cover" && cycleSeconds >= 5.2 && cycleSeconds < 8.4
+      ? "cover-approach"
+      : cycleSeconds >= 8.4 && cycleSeconds < 9.7
+        ? "recover"
+        : "steady";
+
+  if (!spatial.nearshoreTurnTriggered && state.fish.x < 440 && (nextEvent === "steady" || nextEvent === "recover")) {
+    nextEvent = "nearshore-turn";
+  }
+
+  if (spatial.event !== nextEvent) {
+    spatial.event = nextEvent;
+    spatial.eventElapsed = 0;
+    if (nextEvent === "jump") {
+      adjustXpbdLineRestLength(state, 20);
+      state.fish.velocityY -= 42;
+    } else if (nextEvent === "nearshore-turn") {
+      spatial.nearshoreTurnTriggered = true;
+      spatial.nearshoreTurnDirection = state.fish.y <= LAB_HEIGHT * 0.58 ? 1 : -1;
+      state.fish.velocityX = Math.min(state.fish.velocityX, -54);
+      state.fish.velocityY += spatial.nearshoreTurnDirection * 82;
+    }
+  } else {
+    spatial.eventElapsed += dtSeconds;
+  }
+
+  if (spatial.event === "jump") {
+    const progress = clamp(spatial.eventElapsed / 1.45, 0, 1);
+    spatial.jumpHeight = Math.sin(progress * Math.PI) * 186;
+  } else {
+    spatial.jumpHeight = Math.max(0, spatial.jumpHeight - dtSeconds * 260);
+  }
+
+  if (spatial.event === "nearshore-turn") {
+    const followingAngle = Math.abs(state.controls.rodAxis) > 0 || Math.abs(state.controls.moveAxis) > 0;
+    const responding = state.controls.reeling && followingAngle;
+    state.fish.velocityX -= 36 * dtSeconds;
+    state.fish.velocityY += spatial.nearshoreTurnDirection * 54 * dtSeconds;
+    if (!state.controls.reeling && !followingAngle) adjustXpbdLineRestLength(state, NEARSHORE_UNMANAGED_SLACK_RATE * dtSeconds);
+    spatial.nearshoreSlackPeak = Math.max(spatial.nearshoreSlackPeak, state.line.slackRatio);
+    if (responding) {
+      spatial.nearshoreResponseSeconds += dtSeconds;
+    }
+  }
+
+  const dx = spatial.structureX - state.fish.x;
+  const dy = spatial.structureY - state.fish.y;
+  spatial.structureDistance = Math.hypot(dx, dy);
+  if (spatial.event === "cover-approach") {
+    const distance = Math.max(EPSILON, spatial.structureDistance);
+    const lateralResponse = state.controls.moveAxis < 0 || state.controls.rodAxis > 0;
+    const response = lateralResponse ? 0.38 : 1;
+    state.fish.velocityX += (dx / distance) * 92 * response * dtSeconds;
+    state.fish.velocityY += (dy / distance) * 72 * response * dtSeconds;
+    if (lateralResponse) {
+      state.fish.velocityX -= (dx / distance) * 44 * dtSeconds;
+      state.fish.velocityY -= (dy / distance) * 34 * dtSeconds;
+    }
+  }
+
+  spatial.structureContact = spatial.profile === "w5-cover" &&
+    spatial.event === "cover-approach" &&
+    spatial.structureDistance <= spatial.structureRadius;
+  const enterEscapeRecovery = () => {
+    const distance = Math.max(EPSILON, spatial.structureDistance);
+    spatial.structureContact = false;
+    spatial.event = "recover";
+    spatial.eventElapsed = 0;
+    spatial.structureEscapeProgress = 1;
+    spatial.structureEscapeUntilMs = state.elapsedMs + 1800;
+    spatial.structureEscapes += 1;
+    state.fish.velocityX -= (dx / distance) * 105;
+    state.fish.velocityY -= (dy / distance) * 78;
+    state.fish.outputForce *= 0.62;
+  };
+  if (spatial.structureContact) {
+    spatial.event = "friction";
+    spatial.structureContactSeconds += dtSeconds;
+    const moveResponse = state.controls.moveAxis < 0;
+    const rodResponse = state.controls.rodAxis > 0;
+    const responseStrength = moveResponse && rodResponse ? 1 : moveResponse || rodResponse ? 0.55 : 0;
+    const response = 1 - responseStrength * 0.82;
+    const load = clamp(state.line.tension / Math.max(1, state.line.breakTension * 0.7), 0.2, 1.4);
+    spatial.frictionWear = clamp(spatial.frictionWear + load * response * dtSeconds * 0.48, 0, 1.2);
+    spatial.structureEscapeProgress = clamp(spatial.structureEscapeProgress + (responseStrength > 0 ? responseStrength * dtSeconds / 0.9 : -dtSeconds * 0.35), 0, 1);
+    if (spatial.structureEscapeProgress >= 1) {
+      enterEscapeRecovery();
+    }
+  } else {
+    const controlledExit = spatial.profile === "w5-cover" &&
+      spatial.event === "cover-approach" &&
+      spatial.structureContactSeconds > 0 &&
+      spatial.structureEscapeProgress >= 0.32 &&
+      spatial.structureDistance > spatial.structureRadius;
+    if (controlledExit) {
+      enterEscapeRecovery();
+    } else {
+      spatial.structureContactSeconds = Math.max(0, spatial.structureContactSeconds - dtSeconds * 2);
+      if (!escapeRecoveryActive) spatial.structureEscapeProgress = Math.max(0, spatial.structureEscapeProgress - dtSeconds * 0.28);
+      spatial.frictionWear = Math.max(0, spatial.frictionWear - dtSeconds * 0.035);
+    }
+  }
+
+  if (spatial.event === "recover") {
+    state.fish.outputForce *= 0.72;
+    state.fish.velocityX *= Math.exp(-1.2 * dtSeconds);
+    state.fish.velocityY *= Math.exp(-1.2 * dtSeconds);
+  }
+}
+
+export function updatePrimaryRisk(state: FightLabState): void {
+  const spatial = state.spatial;
+  const setRisk = (
+    risk: FightLabState["spatial"]["primaryRisk"],
+    label: string,
+    action: string,
+    secondary: string
+  ) => {
+    spatial.primaryRisk = risk;
+    spatial.primaryLabel = label;
+    spatial.primaryAction = action;
+    spatial.secondaryTrend = secondary;
+  };
+
+  if (spatial.event === "jump") {
+    setRisk("jump-slack", "跃水甩头 · 松线正在迫近", "跟随鱼的角度并收紧余线", `钩牢风险 ${Math.round(state.fight.slackSeconds / state.fight.slackGraceSeconds * 100)}%`);
+  } else if (spatial.structureContact) {
+    const responding = state.controls.moveAxis < 0 || state.controls.rodAxis > 0;
+    setRisk("structure-friction", "结构摩擦 · 钓线正在磨损", "横向移动离障，暂时牺牲回收", responding ? `离障 ${Math.round(spatial.structureEscapeProgress * 100)}%` : `磨损 ${Math.round(spatial.frictionWear * 100)}%`);
+  } else if (spatial.event === "cover-approach" && spatial.structureDistance < 155) {
+    setRisk("cover-threat", "正在钻障 · 接触即将发生", "提前横向控竿并移动离障", `距结构 ${Math.round(spatial.structureDistance)} px`);
+  } else if (spatial.event === "recover" && spatial.structureEscapeUntilMs > state.elapsedMs) {
+    setRisk("recover-window", "已离开结构 · 回收窗口", "稳定收线，不要重新贴障", `磨损保持 ${Math.round(spatial.frictionWear * 100)}%`);
+  } else if (state.line.tension > Math.min(state.line.breakTension, state.rod.maxTension) * 0.82) {
+    setRisk("high-load", "高负载 · 部件风险上升", "停摇并顺鱼移动", `张力 ${Math.round(state.line.tension)}`);
+  } else if (spatial.event === "nearshore-turn") {
+    const responding = state.controls.reeling && (Math.abs(state.controls.rodAxis) > 0 || Math.abs(state.controls.moveAxis) > 0);
+    setRisk("nearshore-slack", "近岸转向 · 线角快速改变", "横向跟随并收紧余线", responding ? `跟随 ${Math.min(100, Math.round(spatial.nearshoreResponseSeconds / 0.45 * 100))}%` : `余线 ${Math.round(state.line.slackRatio * 100)}%`);
+  } else if (state.fish.x < 440 && state.line.tension < state.line.minimumHookTension * 1.35) {
+    setRisk("nearshore-slack", "近岸转向 · 余线增加", "保持跟随，不要在终点硬拉", `余线 ${Math.round(state.line.slackRatio * 100)}%`);
+  } else if (state.line.tension < state.line.minimumHookTension && state.elapsedMs > state.fight.openingGraceSeconds * 1000) {
+    setRisk("slack", "张力下坠 · 钩牢正在下降", "收紧余线并跟随方向", `松线累计 ${state.fight.slackSeconds.toFixed(1)} s`);
+  } else {
+    setRisk("steady", "张力稳定", "根据鱼的方向稳定收线", "暂无迫近失败");
+  }
 }
 
 function updateFishForceTelemetry(state: FightLabState): { directionX: number; directionY: number } {
@@ -627,6 +847,21 @@ export function serializeFightLabState(state: FightLabState): FightLabTextState 
       payoutSpeed: round(state.reel.payoutSpeed),
       relativeLoad: round(state.reel.relativeLoad),
       fatigueRate: round(state.reel.fatigueRate)
+    },
+    spatial: {
+      ...state.spatial,
+      eventElapsed: round(state.spatial.eventElapsed),
+      jumpHeight: round(state.spatial.jumpHeight),
+      structureX: round(state.spatial.structureX),
+      structureY: round(state.spatial.structureY),
+      structureRadius: round(state.spatial.structureRadius),
+      structureDistance: round(state.spatial.structureDistance),
+      structureContactSeconds: round(state.spatial.structureContactSeconds),
+      structureEscapeProgress: round(state.spatial.structureEscapeProgress),
+      structureEscapeUntilMs: round(state.spatial.structureEscapeUntilMs),
+      frictionWear: round(state.spatial.frictionWear),
+      nearshoreResponseSeconds: round(state.spatial.nearshoreResponseSeconds),
+      nearshoreSlackPeak: round(state.spatial.nearshoreSlackPeak)
     },
     fight: {
       ...state.fight,
