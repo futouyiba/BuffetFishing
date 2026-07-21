@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "dev:telemetry-fixture": "VITE_V7_RUNTIME_TELEMETRY_ENDPOINT=http://127.0.0.1:5173/__fixtures/v7-telemetry vite --host 127.0.0.1 --mode telemetry-fixture",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",

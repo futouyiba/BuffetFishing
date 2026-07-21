@@ -1,0 +1,62 @@
+direction: right
+vars: {
+  d2-config: { sketch: false }
+}
+
+title: "两张飞书数值表如何进入 UI｜来源、消费者与缺口" { style.fill: "#FFF0D6"; style.stroke: "#B35A00"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+
+v3: "FG 数值设计 V3 总表｜revision 325" {
+  direction: down
+  style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"
+  weight: "重量段定义\n重量 · 区间 · 标准钓具拉力 · 段定位" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  fish: "鱼种参考库 / 鱼篮\n物种身份 · 期望重量 · 投放关系" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  tackle: "钓具/消耗/人物等级\n结构化配置入口" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  active: "活跃型收益\n当前仅有骨架，数值未填充" { style.fill: "#FFF1EF"; style.stroke: "#B64C3E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+}
+
+master: "数值设计总表｜revision 6833" {
+  direction: down
+  style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"
+  formula: "公式汇总\n鱼耐力 · 鱼力 · 收线 · 转竿 · 移动 · 能量" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  fight: "鱼搏力 / 角色 / 钓具\n档位 · 属性 · 资源 · 物理输入" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  quality: "鱼品质\n不达标 · 达标 · 突出/电视 · 星级 · 超星" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  daily: "活跃/鱼市/任务\n每日上限 · 经验追赶 · 奖励来源" { style.fill: "#E9F2FC"; style.stroke: "#386C9D"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+adapter: "本地适配层｜带 revision 与来源状态" {
+  direction: down
+  style.fill: "#FFF1D8"; style.stroke: "#A86612"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933"
+  snapshot: "Source Snapshot\nbook · revision · sheet · range · raw field" { style.fill: "#FFF1D8"; style.stroke: "#A86612"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  viewmodel: "Product ViewModel\n计划 · 搏鱼 HUD · 结算 · 任务" { style.fill: "#FFF1D8"; style.stroke: "#A86612"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  gaps: "显式缺口\n统一张力 · 钩牢公式 · 鱼力单位 · 角色资源冲突" { style.fill: "#FFF1EF"; style.stroke: "#B64C3E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+}
+
+ui: "玩家界面消费者" {
+  direction: down
+  style.fill: "#EAF5EC"; style.stroke: "#36734A"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"
+  map: "钓场情报\n天气/地形/渔获来自生态运行数据" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  plan: "计划/钓具\n准入 · 重量段 · 钓组短板 · 成本" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  fight: "搏鱼 HUD\n只显示玩家可行动的风险与资源" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  settle: "结算/渔获记录\n品质揭晓 · 电视/星/超星分层" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  daily: "活跃/鱼市\n从外围入口进入，不打断搏鱼" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+rule: "两表均无答案\n只登记 source_gap，不重推正式数值" { style.fill: "#FFF4F2"; style.stroke: "#B14A3C"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+
+title -> v3 { style.opacity: 0 }
+v3.weight -> adapter.snapshot: "结构化锚点" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+v3.fish -> adapter.snapshot: "物种/投放" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+v3.tackle -> adapter.snapshot: "程序入口" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+master.formula -> adapter.snapshot: "公式语义" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+master.fight -> adapter.snapshot: "详细属性" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+master.quality -> adapter.snapshot: "品质语义" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+master.daily -> adapter.snapshot: "当前任务数值" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+v3.active -> adapter.gaps: "尚未填充" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+adapter.snapshot -> adapter.viewmodel: "裁剪/适配" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+adapter.gaps -> adapter.viewmodel: "降级或探针" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+adapter.viewmodel -> ui.plan: "计划事实" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+adapter.viewmodel -> ui.fight: "风险投影" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+adapter.viewmodel -> ui.settle: "品质/原因" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+adapter.viewmodel -> ui.daily: "外围进度" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+ui.map -> adapter.viewmodel: "生态/渔获证据" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+rule -> adapter.gaps: "治理约束" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }

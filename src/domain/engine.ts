@@ -21,6 +21,7 @@ import type {
   WeatherType
 } from "./types";
 import { fishBroadcastPrefix, fishQualityFromRoll } from "./fishQuality";
+import { getV7RuntimeView, readV7RuntimeField, sampleV7RuntimeWeightKg } from "./v7RuntimeView";
 
 const MAX_SPOTS = 10;
 const AUTO_STOP_STAMINA = 10;
@@ -65,6 +66,47 @@ export function createInitialState(data: FishingData, random = Math.random): Pla
     activityClaims: [],
     creel: [],
     sessionEvidence: [],
+    migrationComparisons: [],
+    routeReflections: [],
+    proofReviews: [],
+    proofSubmissions: [],
+    initialLoopDirectionChoices: [],
+    initialLoopActionReceipts: [],
+    tacklePlanReturnRecords: [],
+    initialLoopAdjudications: [],
+    v7PlayerStudySubmissions: [],
+    v7PlayerStudyAggregateResults: [],
+    v7FormalContentAdjudications: [],
+    v7FormalCalibrationSelections: [],
+    v7FormalCalibrationEvidence: [],
+    v7FormalCalibrationReviews: [],
+    v7FormalConfigReleases: [],
+    v7FormalDeploymentReceipts: [],
+    v7FormalAudienceAssignments: [],
+    v7FormalConfigArtifacts: [],
+    v7RuntimeTelemetryPackages: [],
+    v7RuntimeTelemetryUploadAttempts: [],
+    v7RuntimeTelemetryIngestReceipts: [],
+    v7RuntimeTelemetryAggregateResults: [],
+    w5LureInventory: {
+      "w5-open-candidate": {
+        id: "w5-open-candidate",
+        label: "通用拟饵（运行候选）",
+        role: "universal",
+        quantity: 2,
+        unitCost: 24
+      },
+      "w5-cover-candidate": {
+        id: "w5-cover-candidate",
+        label: "低成本防挂替代（运行候选）",
+        role: "low-cost-cover",
+        quantity: 2,
+        unitCost: 16
+      }
+    },
+    w5LureTeachingProtectionUsed: false,
+    sessionCostAdjustments: [],
+    recoveryDecisions: [],
     ownedTackle: {
       [firstTackle.id]: {
         id: firstTackle.id,
@@ -146,6 +188,13 @@ export function getTacklePrice(data: FishingData, tackle: TackleSet): TacklePric
       repair_price: Math.round(60 + tackle.weight_segment * 32)
     }
   );
+}
+
+export function getEffectiveRepairPrice(data: FishingData, state: PlayerState, tackle: TackleSet): number {
+  const seedPrice = getTacklePrice(data, tackle).repair_price;
+  if (state.activeRouteSession?.venueId !== 2) return seedPrice;
+  const formal = readV7RuntimeField(getV7RuntimeView(state), "economy.repair_cost");
+  return formal?.byStrategy[tackle.strategy] ?? seedPrice;
 }
 
 export function getProgression(data: FishingData, spot: number, strategy: Strategy): Progression {
@@ -295,10 +344,15 @@ export function hookFish(
   const picked = weightedPick(candidates, random);
   const levelInfo = getLevelInfo(data, state.xp);
   const segment = data.weight_segments.find((item) => item.id === picked.fish.weight_segment);
-  const variance = 0.82 + random() * 0.44;
-  const weightKg = Number(
-    Math.min(segment?.weight_limit ?? picked.fish.expected_weight_g / 1000, (picked.fish.expected_weight_g / 1000) * variance).toFixed(2)
-  );
+  const weightRoll = random();
+  const formalWeightKg = state.activeRouteSession?.venueId === 2
+    ? sampleV7RuntimeWeightKg(getV7RuntimeView(state), weightRoll)
+    : null;
+  const variance = 0.82 + weightRoll * 0.44;
+  const weightKg = Number((formalWeightKg ?? Math.min(
+    segment?.weight_limit ?? picked.fish.expected_weight_g / 1000,
+    (picked.fish.expected_weight_g / 1000) * variance
+  )).toFixed(2));
   const quality = fishQualityFromRoll(Math.min(1, random() + (options.qualityBonus ?? 0)));
   const price = Math.max(1, Math.round(weightKg * picked.fish.unit_price_kg * quality.priceFactor));
   const fish: CaughtFish = {
@@ -364,11 +418,16 @@ export function landHookedFish(
   const fishingTime = data.fishing_time.find((item) => item.weight_segment === state.activeSpot);
   const hoursGained = Number((1 / Math.max(1, fishingTime?.fish_per_hour ?? 12)).toFixed(3));
   const progressResult = applyProgress(data, state, hoursGained);
+  const rewardBudget = state.activeRouteSession?.venueId === 2
+    ? readV7RuntimeField(getV7RuntimeView(state), "economy.reward_budget")
+    : null;
+  const requestedGrowthGold = (levelUp ? nextLevelInfo.level * 20 : 0) + progressResult.goldReward;
+  const awardedGrowthGold = Math.min(requestedGrowthGold, rewardBudget?.oneTimeCap ?? requestedGrowthGold);
   let nextState: PlayerState = {
     ...state,
     xp: nextXp,
     level: nextLevelInfo.level,
-    gold: state.gold + (levelUp ? nextLevelInfo.level * 20 : 0) + progressResult.goldReward,
+    gold: state.gold + awardedGrowthGold,
     diamonds: state.diamonds + (levelUp ? 1 : 0) + progressResult.diamondReward,
     points: state.points + progressResult.pointReward,
     energy: Math.min(getEnergyCap(data, state), state.energy + Math.round(fish.xp * 0.15)),
@@ -384,6 +443,7 @@ export function landHookedFish(
     nextState = addLog(nextState, `升级到 Lv.${nextLevelInfo.level}，获得 ${nextLevelInfo.level * 20} 金币与 1 钻石。`, "progress");
   }
   for (const message of progressResult.messages) nextState = addLog(nextState, message, "progress");
+  if (awardedGrowthGold < requestedGrowthGold) nextState = addLog(nextState, `正式奖励预算将本次一次性成长金币从 ${requestedGrowthGold} 限制为 ${awardedGrowthGold}。`, "warning");
   return {
     state: nextState,
     result: { fish, netGold: -fish.cost, progressMessages: progressResult.messages }
@@ -551,14 +611,26 @@ export function repairTackle(data: FishingData, state: PlayerState, tackleId: st
   if (!tackle || !owned) {
     return state;
   }
-  const price = getTacklePrice(data, tackle);
-  if (state.gold < price.repair_price) {
+  const repairPrice = getEffectiveRepairPrice(data, state, tackle);
+  if (state.gold < repairPrice) {
     return addLog(state, "货币不足，无法维修。", "warning");
   }
+  const adjustment = state.activeRouteSession ? {
+    id: `repair-payment-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    sessionId: state.activeRouteSession.id,
+    kind: "repair-payment" as const,
+    amount: repairPrice,
+    tackleId: tackle.id,
+    createdAtDay: state.currentDay,
+    createdAt: new Date().toISOString()
+  } : null;
   return addLog(
     {
       ...state,
-      gold: state.gold - price.repair_price,
+      gold: state.gold - repairPrice,
+      sessionCostAdjustments: adjustment
+        ? [adjustment, ...(state.sessionCostAdjustments ?? [])].slice(0, 80)
+        : (state.sessionCostAdjustments ?? []),
       ownedTackle: {
         ...state.ownedTackle,
         [tackle.id]: {
@@ -567,7 +639,7 @@ export function repairTackle(data: FishingData, state: PlayerState, tackleId: st
         }
       }
     },
-    `维修 ${tackle.rod}，花费 ${price.repair_price} 金币。`,
+    `维修 ${tackle.rod}，实际支付 ${repairPrice} 金币${adjustment ? "，已计入当前 Session 调节账" : ""}。`,
     "economy"
   );
 }
@@ -784,12 +856,21 @@ export function deliverMarketOrder(state: PlayerState, taskId: string): PlayerSt
   }
   const fishIds = eligibility.selectedFish.map((fish) => fish.id);
   const removeIds = new Set(fishIds);
+  const rewardBudget = state.activeRouteSession?.venueId === 2
+    ? readV7RuntimeField(getV7RuntimeView(state), "economy.reward_budget")
+    : null;
+  const dailyAlreadyPaid = state.marketTasks.reduce((sum, item) => sum + (item.ledger?.completedAtDay === state.currentDay ? item.ledger.dailyGold : 0), 0);
+  const remainingDailyBudget = rewardBudget ? Math.max(0, rewardBudget.dailyCap - dailyAlreadyPaid) : eligibility.dailyGold;
   const ledger = {
     loopGold: eligibility.loopGold,
-    dailyGold: eligibility.dailyGold,
+    dailyGold: Math.min(eligibility.dailyGold, remainingDailyBudget),
     activityPoints: eligibility.activityPoints,
     fishIds,
-    completedAtDay: state.currentDay
+    completedAtDay: state.currentDay,
+    sessionId: state.activeRouteSession?.id,
+    runtimeConfigRevision: rewardBudget ? getV7RuntimeView(state).configRevision : undefined,
+    runtimeDailyBudget: rewardBudget?.dailyCap,
+    runtimeDailyBudgetUsedAfter: rewardBudget ? dailyAlreadyPaid + Math.min(eligibility.dailyGold, remainingDailyBudget) : undefined
   };
   return addLog({
     ...state,

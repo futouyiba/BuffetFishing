@@ -1,0 +1,57 @@
+direction: down
+vars: {
+  d2-config: { sketch: false }
+}
+
+title: "BuffetFishing 核心作钓旅程｜频繁切场、一次尝试、证据回流" { style.fill: "#FFF0D6"; style.stroke: "#B35A00"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+
+discover: "作钓前：形成计划" {
+  direction: right
+  style.fill: "#F7F3E8"; style.stroke: "#9A7B3F"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"
+  water: "水域比较\n天气 · 准入 · 稀有记录 · 上次计划" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  venue: "钓场情报\n地图主层 · 遮蔽物 · 公共渔获 · 新鲜度" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  plan: "当前计划\n目标 · 点位 · 水层 · 饵/钓组 · 策略 · 风险" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+attempt: "活跃尝试：一级导航锁定" {
+  direction: right
+  style.fill: "#E7EEF8"; style.stroke: "#315A8A"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933"
+  waiting: "等待/呈现\n环境快照 · 工作层 · 轻量修正" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  bite: "咬口/刺鱼\n唯一信号 · 时机 · 方向 · 钩牢建立" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  fight: "搏鱼\n一个主风险 · 一个动作 · 张力/钩牢/STA/线量" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+learn: "结算后：理解并选择下一步" {
+  direction: right
+  style.fill: "#EAF5EC"; style.stroke: "#36734A"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"
+  settle: "尝试结算\n揭晓 · 首个不可逆事件 · 主因 · 建议" { style.fill: "#FFFFFF"; style.stroke: "#46515E"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+  next: "下一动作\n再抛 · 调整 · 处理 · 移动 · 离场" { style.fill: "#FFF2D9"; style.stroke: "#B36A18"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+  memory: "证据回流\n保留计划、环境版本、公共/个人记录" { style.fill: "#EAF5F4"; style.stroke: "#2F7773"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+support: "外围系统：仅在尝试前后进入" {
+  direction: right
+  style.fill: "#F2F3F5"; style.stroke: "#7A8088"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933"
+  tackle: "钓具/钓组\n购买 · 搭配 · 预设 · 维修" { style.fill: "#F2F3F5"; style.stroke: "#7A8088"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933" }
+  growth: "角色/探索\n属性成长 · 等级准入 · 区域解锁" { style.fill: "#F2F3F5"; style.stroke: "#7A8088"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933" }
+  daily: "活跃/鱼市/任务\n每日封顶 · 经验追赶 · 一次性推进" { style.fill: "#F2F3F5"; style.stroke: "#7A8088"; style.stroke-width: 1; style.border-radius: 8; style.font-color: "#1F2933" }
+}
+
+rule: "核心因果链\n证据 → 计划 → 操作 → 结果 → 下一步" { style.fill: "#FFF0D6"; style.stroke: "#B35A00"; style.stroke-width: 3; style.border-radius: 8; style.font-color: "#1F2933" }
+conceal: "上岸前隐藏\n鱼种 · 重量 · 品质 · 价值" { style.fill: "#FFF4F2"; style.stroke: "#B14A3C"; style.stroke-width: 2; style.border-radius: 8; style.font-color: "#1F2933"; style.stroke-dash: 5 }
+
+title -> discover { style.opacity: 0 }
+rule -> discover.water: "开始" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+discover.water -> discover.venue: "选水域" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+discover.venue -> discover.plan: "形成假设" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+discover.plan -> attempt.waiting: "抛投" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+attempt.waiting -> attempt.bite: "有效咬口" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+attempt.bite -> attempt.fight: "建立钩牢" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+attempt.fight -> learn.settle: "成功或失败" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+learn.settle -> learn.next: "理解结果" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+learn.next -> learn.memory: "保存证据" { style.stroke: "#3D556F"; style.stroke-width: 2 }
+discover.plan -> support.tackle: "补齐配置" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+discover.water -> support.growth: "查看准入" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+learn.next -> support.daily: "结算推进" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+conceal -> attempt.bite: "限制" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }
+conceal -> attempt.fight: "限制" { style.stroke: "#8A6A5B"; style.stroke-width: 2; style.stroke-dash: 5 }

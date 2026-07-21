@@ -4,6 +4,38 @@ Active continuation objective: 设计并开发整合中鱼、关卡、门票、�
 
 ## 2026-07-21
 
+- 新增显式 `npm run dev:telemetry-fixture`：只有 `telemetry-fixture` 模式会挂载同源内存服务。服务独立复核请求 header、幂等键、package 指纹、六字段消费与 Session 指标；默认开发和生产构建均不开放测试路由。
+- 同一 endpoint 新增限频 `GET ?mode=sync`。严格 `buffetfishing-v7-runtime-telemetry-sync-wire-1` 只能携带 aggregate/deployment 两类签名 wire，顶层、envelope 与 attestation 均拒绝未知或缺失字段；客户端总是先导入可信 aggregate，再让完整发布链验证下一份 deployment receipt。
+- 服务替身会在三个不重复 Session 可信持久化后自行重算分位数、维修、LOOP、产出偏差与奖励，关闭 aggregation window 并覆盖全部九条停止线；测试策略未触发时生成 `monitoring-clear`，随后可产生精确绑定上一 canary aggregate 的 expanded 部署回执。客户端 verdict 不参与服务端判断。
+- 部署回执导入核心已拆成可复用的只追加可信函数，GameMode 网络同步与原有引擎入口共用相同 authority、指纹、灰度顺序、观察窗口、停止线继承和 aggregate binding 校验，不存在测试专用绕过。
+- 本轮最终验证：134 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端及桌面/手机生涯页回归通过；仅保留既有主包超过 500 kB 提示。真实 HTTP 探针取得 3 个 accepted ingest receipt、3 个 aggregate binding、9/9 停止线，以及 `expanded / 50% / activated` 部署回执。桌面 `1280 = 1280`、手机 `390 = 390`，两端无控制台错误。产物位于 `output/web-game/v7-runtime-sync-standard/`、`output/web-game/v7-runtime-sync-e2e/` 与 `output/web-game/v7-runtime-sync-http/`。
+- 下一实现入口：把当前显式内存替身升级为可独立运行、重启后不丢失的服务进程与持久存储合同，补 window 状态、幂等冲突与部署决策的运维查询；随后接入真正的密码学签名/密钥轮换和生产 endpoint 凭据，不把 fixture authority 当成生产可信来源。
+
+- 新增可选 `VITE_V7_RUNTIME_TELEMETRY_ENDPOINT` 与 `.env.example`。默认不发任何外部请求；生产只接受 HTTPS，本地 HTTP 仅允许 localhost/127.0.0.1，并拒绝 URL 凭据、fragment 与非 HTTP(S) 协议。
+- 应用级持久 outbox 已接入 PlayerState：自动挑选未确认包，每轮只上送一个，并以 5 秒 → 4 小时退避；8 次后保留本地事实等待运维。网络结果以事件方式合并到最新存档，避免旧请求覆盖期间的新鱼获、资源或证据状态。
+- 服务端响应必须通过严格 `buffetfishing-v7-runtime-telemetry-ingest-wire-1` 解码；顶层、envelope 和 attestation 均拒绝未知/缺失字段。HTTP 200/202 或普通 JSON 不构成成功，只有可信签名 receipt 完整验证后才增加持久化计数。
+- 服务端 rejected 的包保存只读回执且不自动重试，但不会阻塞其他到期包。页面与 `render_game_to_text` 增加 endpoint host、outbox stage、pending/due/rejected/exhausted 与 next attempt 状态。
+- 本轮最终验证：132 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和桌面/手机完整生涯页回归通过；仅保留既有主包超过 500 kB 提示。桌面 `1280 = 1280`、手机 `390 = 390`，outbox 面板与 `render_game_to_text` 均显示默认 `endpoint-unconfigured`，两端无横向溢出或控制台错误。产物位于 `output/web-game/v7-runtime-outbox-standard/` 与 `output/web-game/v7-runtime-outbox-e2e/`。
+- 下一实现入口：建立独立服务端测试替身与接口合同，持久化幂等 package、关闭 aggregation window、返回签名 ingest/aggregate wire response，并完成 outbox → ingest receipt → aggregate → deployment receipt 的端到端回放；真实生产 endpoint 的凭据与部署仍保持为外部配置，不写入客户端。
+
+- V7 Session 在离场或换路线时会自动尝试冻结 `client-observation-only` 包；只有 active release 六字段完整物化、来源一致且观测齐全时才追加，seed/fallback Session 保持原样，不生成残缺遥测。
+- 新增真实 HTTP 上送适配：`v7-runtime-session-observation-upload-v1` 信封携带完整包、release/receipt/stage/config/artifact 来源与稳定幂等键。每次请求以 `dispatched / transport-failed` 只追加记录；网络失败可用新 upload ID 重试，但 idempotency key 固定为 package fingerprint。
+- 新增可信持久化确认 `v7-runtime-telemetry-ingest-receipt-adapter-v1 / verified-server`。accepted/duplicate 必须返回 persisted observation、storage revision 和 aggregation window；rejected 只能返回拒绝原因。聚合 binding 现在必须同时绑定 ingest receipt 和 persisted observation，未确认的本地包不能进入可信聚合。
+- 遥测状态机新增 `awaiting-upload / awaiting-ingest-confirmation / resampling-required`。最新包的 deployment receipt、stage、audience、config revision 或 artifact 指纹变化后，旧聚合继续保留但不再覆盖当前停止线，当前范围必须重新持久化至少 3 个 Session。
+- 从第二份部署决策开始，扩量必须精确绑定上一 active receipt/stage 的可信 `monitoring-clear`；held/rolled-back 必须绑定 `hold-required`。部署九条停止线逐条继承 aggregate state，并引用 result 与全部 package，防止旧结果或只复制 verdict 推动灰度。
+- 生涯页与 `render_game_to_text.v7RuntimeTelemetry` 新增上送尝试、成功发出、可信持久化和范围变化状态。当前 seed 正确显示 0 个包、0 个发出、0/0 持久化、0/9 停止线与本地放行权 none。
+- 本轮最终验证：131 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和桌面/手机完整生涯页回归通过；仅保留既有主包超过 500 kB 提示。桌面 `1280 = 1280`、手机 `390 = 390`，两端无控制台错误。产物位于 `output/web-game/v7-runtime-upload-standard/` 与 `output/web-game/v7-runtime-upload-e2e/`。
+- 下一实现入口：项目尚未配置真实遥测 HTTPS endpoint。接下来应增加环境配置与持久 outbox pump：自动挑选当前 scope 未确认包、退避重试、解析服务端签名 wire response 并导入 ingest receipt；随后补服务端/本地测试替身的 aggregation window 关闭与部署消费端到端回放，不在客户端内生成可信确认。
+
+- V7 运行遥测闭环新增客户端 `client-observation-only` Session 包：只接受 `active-release / materialized-active` 的六字段完整冻结快照，并保存 release、部署回执、匿名受众证明、签名 artifact、consumer revision、六字段消费指纹和 evidence 引用。客户端包不能写停止线结论或灰度批准。
+- 修正奖励事实链：成功上岸 evidence 不再把已实际发放的一次性成长金币固定写成 0；DAILY 账本新增 Session、runtime revision、预算上限和发放后预算使用量。LOOP、GROWTH、DAILY 继续分账，失败尝试也保存实际鱼重以支持完整分布观测。
+- 新增可信遥测聚合回执：至少绑定 3 个不重复 Session，精确核对 package 指纹、assignment、release、receipt 与 rollout stage，并重算鱼重/搏鱼时长分位数、维修、LOOP、产出偏差及奖励。九条停止线必须完整覆盖，任一触发时 verdict 强制为 `hold-required`。
+- 可信聚合固定通过 `v7-runtime-telemetry-aggregate-adapter-v1 / verified-server` 只读导入，result ID 只追加；客户端不能创建、覆盖或删除。可信结果可把九条停止线标为运行遥测触发/未触发，但 `monitoring-clear` 仍不能自动扩量，held/rolled-back 或下一阶段激活必须由部署系统另行回执。
+- 生涯页与 `render_game_to_text` 新增 `SESSION TELEMETRY · TRUSTED AGGREGATE`：分别显示客户端观测包数、可信停止线覆盖、可信 result/verdict 和固定的本地放行权 `none`。当前 seed 正确显示 0 包、0/9、无可信聚合。
+- 新增 `docs/V7运行遥测观测包与可信聚合回执合同-v0.1.md`，记录两层信任边界、资格、指标重算、九条停止线与部署边界。自动化新增 4 项覆盖完整观测、revision 篡改、可信三 Session 聚合、缺线/指标/verdict 篡改。
+- 本轮最终验证：128 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端通过；仅保留既有的主包超过 500 kB 提示。桌面 `1280 = 1280`、手机 `390 = 390`，遥测面板、完整生涯页与 `render_game_to_text` 状态一致，两端无控制台错误。产物位于 `output/web-game/v7-runtime-telemetry-standard/` 与 `output/web-game/v7-runtime-telemetry-e2e/`。
+- 下一实现入口：把客户端观测包接入真实遥测上送适配器与服务端持久化，而不是在本地生成测试聚合；随后由部署系统消费 `hold-required / monitoring-clear` 形成新的 held、rolled-back 或下一阶段回执，并补跨 release/stage 的聚合过期与重新采样策略。
+
 - 环境订单 revision 失效后的无损替换补齐完成态回执：明确显示旧鱼种 → 新鱼种与当前 revision，并在 `render_game_to_text` 暴露当日免费替换使用日。受控浏览器存档已验证：普通免费替换在当日已经使用时，环境单仍可替换；替换前不可达，替换后绑定 `A1-E2-R1` 并重新可达，免费次数日期前后不变。
 - W5 candidate 有效咬口改为 1.4 秒可见刺鱼窗口，计时条与剩余秒数同步更新；450ms 内为“牢固”、451–950ms 为“正常”、951–1400ms 为“浅钩”，分别影响进入搏鱼后的松线容错。浏览器实测 63ms 为牢固、容错 1.239s；1133ms 为浅钩、容错 0.861s；逾时进入“错失刺鱼窗口”，不自动进入搏鱼。
 - W5 近岸转向新增可结算遥测：持续跟随秒数与余线峰值进入会话摘要；只有跟随达到 0.35 秒才会在成功证据中认定“及时跟随”，被动上岸不再凭路线标签获得能力结论。近岸脱钩因素优先显示实测余线峰值。
@@ -17,6 +49,56 @@ Active continuation objective: 设计并开发整合中鱼、关卡、门票、�
 - 行为订单按合同要求一次真实处理即可完成，不继承环境订单的两条数量模板。受控 DAY 2 回放验证“结构离障恢复”订单从 0/1 → 现在可交付 → 完成，账本为 LOOP 160、DAILY 88、活跃 +100，鱼 ID 保持一致；未学行为不会进入任务池。
 - 同一近岸事件的结算双路径已回放：响应 0.53 秒成功上岸，写入“及时跟随”与 `nearshore-follow`；响应 0.21 秒并出现 15% 余线峰值时，结算为“近岸脱钩”，鱼护不增加，操作建议与失败因素来自同一摘要事实。长候选标题增加自适应字号后保持单行。
 - 本轮最终验证：65 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端通过；桌面 `1280 = 1280`，全部专项回放与窄屏检查无控制台错误。下一实现入口：把专家委托作为基础三单之外的可放弃额外卡片，要求已证明路线 + 指定行为且不影响基础拿满；随后让 MP/RP 从当前“有第二水域证据”升级为明确的区域/phase 对照与路线可持续证明状态。
+- 专家委托已成为 DAILY 基础三单之外的第四张额外卡片：只有同一 W5 非熟悉路线至少两次上岸且存在指定行为证明时，次日才会生成；交付继续校验发布日、鱼种、路线与精确行为证明。基础层始终只统计三张基础订单中的任意两张。
+- 专家委托支持无惩罚放弃并保留可追溯状态；放弃不消耗免费替换、不增加奖励或活跃、不影响基础 DAILY 与连续记录，鱼获也不会继续被已放弃订单保护。受控浏览器回放确认第四卡从 `optional: true / abandoned: false` 变为 `abandoned: true` 时，基础完成数保持 0。
+- 生涯页新增 MP“迁移能力”和 RP“路线成立”证据卡。MP 从第二水域 Session 中读取鱼获样本、搏鱼行为、失败原因链和生态变化，并要求真实对照与区域/revision/phase 变化后的有效上岸修正；RP 读取标准 Session、至少两次不含一次性奖励的正净 LOOP，以及同路线失败后恢复。
+- `SessionEvidenceRecord` 现明确保存每次 Session 的 LOOP 价值、成本、净 LOOP 与一次性奖励金额。RP 不再用“上岸次数”冒充可持续经营；即使运行证据满足，玩家能否独立说明路线收益、风险与适用目标仍显示“待验证”，不由点击自动判定。
+- 本轮最终验证：69 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端与定向浏览器探针全部通过。专项回放中 MP/RP 均形成运行候选，桌面 `1280 = 1280`、手机 `390 = 390`，无控制台错误；证据位于 `output/web-game/final-standard-client/` 与 `output/web-game/expert-proof-fixture/`。
+- 下一实现入口：为 RP 增加不依赖任务清单的玩家路线复述验证面，并把 Session 净 LOOP 从当前单竿候选扩展为含维修/拟饵损失的完整标准 Session 账本；随后把 MP 的“修正候选”升级为显式保存的旧假设 → 单变量调整 → 新结果对照链。
+- 真实 Session 现拥有跨搏鱼页面保存的 `sessionId / sessionStartedAt`：进入水域会开始新批次，同一路线继续作钓会复用，换路线或重新入场会新建。聚合账本不再按“同一天 + 同路线”粗暴合并；回归测试确认同日两次短出钓不会拼成标准 Session。
+- RP 标准 Session 账本按同一批次汇总时长、尝试、上岸/失败、LOOP 鱼获价值、直接尝试成本、维修预留、真实拟饵损失和一次性奖励；达到 45 分钟且至少 3 次有效尝试才是标准候选，正净 LOOP 必须不含一次性奖励。正式 W5 拟饵库存尚未激活时，运行结算不会虚构拟饵损失。
+- MP 不再从两条不同结果自动推断“玩家做过修正”。生涯页新增玩家证据笔记，必须选择先后两条真实证据，写下当前目标、旧假设、唯一主变量、实际调整与新结果解释；只有证据发生区域/revision/phase 变化且新结果晚于基线时才保存，并且不发任务或活跃奖励。
+- RP 新增不依赖任务清单的自由文本复述：玩家分别写路线收益、主要风险、适用目标并选择继续经营/追纪录/换路线/回流。系统只校验存在该路线真实 Session 与三部分非空，不替玩家判定语义正确；状态显示“自述已记录”，仍保留为外部验证候选。
+- 已保存的 MP 对照和 RP 自述会直接回显在证据卡；页面重载后再次打开编辑器会完整回填原文。受控 55 分钟 Session 回放显示 `245 − 90 = 155 LOOP`，成本拆为尝试 60、维修预留 15、拟饵损失 15；保存前 MP 为收集中、RP 为运行候选，保存后分别变为运行候选与自述已记录。
+- 本轮最终验证：71 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和表单端到端回放通过；桌面 `1280 = 1280`、手机 `390 = 390`，重载后复述三段原文全部回填，控制台无错误。证据位于 `output/web-game/session-proof-final-standard/` 与 `output/web-game/session-proof-e2e/`。
+- 下一实现入口：把当前 seed 中仍为 0 的拟饵损失接入真实挂底/断线库存事件，并把维修预留与实际维修付款做 Session 级调节账；随后设计 MP/RP 外部验证的轻量研究员/NPC 反馈，不把自述自动升级成 `PROVEN`。
+- W5 两条路亚路线已接入运行候选拟饵库存。结构摩擦或断线第一次会消耗一次教学保护但不返还后续主动贴障损失；第二次起真实扣除对应拟饵 1 枚，并按替代成本写入当前 Session。库存耗尽会阻止该路线继续试投，但熟悉鱼恢复路线仍可用；钓具页提供 2 枚一组的通用/低成本替代补给，同时显示补给后余额与 BRP，名称和数值明确保留为运行候选。
+- Session 维修成本已形成调节账：每竿先按耐久消耗记录维修预留；在活动 Session 中实际维修时只扣款一次并写入付款事件。聚合账本在实付发生前使用预留，发生后以实付替换预留，显示“预留 → 实付 → 差额”，不会把两笔同时计入净 LOOP。浏览器夹具实测预留 12、实付 62、差额 +50；最终成本由尝试 30、维修确认 62、拟饵损失 16 组成。
+- 生涯 MP/RP 证据卡新增轻量研究员反馈。反馈会指出缺失证据或确认“候选链条可追溯”，无奖励、无活跃，并始终明确“不升级 PROVEN”；即使 RP 已具备 50 分钟标准 Session、正向奖励独立净结果、失败恢复和玩家自述，也只返回 `candidate-confirmed`，原证明阶段保持“自述已记录”。
+- 本轮最终验证：75 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端与桌面/移动端端到端走查通过；桌面 `1280 = 1280`、手机 `390 = 390`，库存从 2 补到 4、维修与补给合计实际支出 94、两端均无控制台错误。证据位于 `output/web-game/w5-cost-ledger-standard-final/` 与 `output/web-game/w5-cost-ledger-e2e/`。
+- 下一实现入口：把拟饵损失后的“继续 / 降风险 / 换路线 / 回旧场”做成结算中的显式恢复决策，并让低于 BRP 时的推荐动作读取当前库存与维修调节账；随后再补跨 Session 的外部复核样本，定义从候选到真正 `PROVEN` 所需的独立证据，而不是继续增加自述字段。
+- W5 经营失败结算现提供四个明确且互不替代的方向：继续当前路线、降风险到开阔边缘、换熟悉鱼经营、回苇岸浅湾恢复。每个选项都显示目标路线、代价含义、可用性和唯一运行推荐；玩家仍可选择其他可用方向。当前路线拟饵耗尽时“继续”会真实禁用，路亚拟饵全部耗尽时仍保留熟悉鱼路线。
+- 推荐规则现读取失败证据、当前路线拟饵、BRP/OR 与 Session 维修账：低于 BRP 优先回旧场且明确不显示商品推荐；结构损失或遮蔽物路线低于 OR 时优先降风险；当前拟饵用尽时优先使用仍有库存的开阔路线，否则切回熟悉鱼经营。OR 按失败路线的实际策略成本计算，不再误用当前持有钓具的旧策略。
+- 玩家选择会形成 `RecoveryDecisionRecord`，保存来源失败证据、Session、原/目标水域与路线、推荐和实际选择、当时金币、BRP/OR、拟饵数量、维修预留与实付。降风险会回到第二水域 A 区并切为开阔边缘路线；换路线会开新路线 Session；回旧场会保存 W5 下一步、结束当前路线 Session，并回到苇岸浅湾概览而不自动抛投。
+- 本轮最终验证：78 项自动化测试、TypeScript 类型检查和生产构建通过；标准网页游戏客户端及恢复端到端回放通过。真实损失后拟饵数量为 0、“继续”禁用、桌面与手机均推荐“降风险到开阔边缘”；金币 20、BRP 62 时推荐“回苇岸浅湾恢复”。桌面 `1280 = 1280`、手机 `390 = 390`，弹窗滚动到底可读到四个选项，全部场景无控制台错误。证据位于 `output/web-game/w5-recovery-standard-final/` 与 `output/web-game/w5-recovery-e2e/`。
+- 下一实现入口：让 RP 的“失败后恢复”读取这条显式恢复决策及其后续结果，而不是仅凭同路线先失败后上岸推断；补一次“选降风险/回旧场 → 获得普通恢复结果 → 返回原目标”的跨 Session 完成态，并据此定义可提交外部 `PROVEN` 复核的独立样本要求。
+- RP 的“失败后恢复”已改为显式因果链：系统必须找到来源失败、玩家保存的恢复选择，以及选择之后在目标水域/路线获得的正净普通结果；结果必须不依赖一次性奖励，W5 尾部身份候选不能替代普通恢复样本。旧的“同路线先失败、后上岸”顺序推断已删除，并有回归测试防止误判。
+- 恢复链分为 `chosen / recovered / returned` 三态。`chosen` 只表示已选择方向；`recovered` 表示所选路线已经产生正净普通结果；若所选方向与原目标不同，之后回到原水域/原路线留下任意新证据才进入 `returned`。RP 以 `recovered` 为最低恢复证明，`returned` 作为更强的回流证据单独展示。
+- 生涯 RP 卡新增“显式恢复选择 / 普通恢复结果 / 已返回原目标”分层检查，并显示选择方向、恢复净 LOOP 与完整摘要。研究员反馈也改为要求“显式恢复选择后的普通结果”，不再接受模糊的先后结果；即使链条完整，仍只确认 `candidate-confirmed`，不自动标记 `PROVEN`。
+- 已完成真实跨 Session 回放：遮蔽物断线并损失拟饵 → 选择降风险 → 开阔边缘获得净 LOOP 96 的普通结果 → 在钓具页补给低成本拟饵 → 返回遮蔽物原目标并再次上岸 → 生涯请求研究员反馈。RP 状态为 `self-explained`，恢复链为 `returned`，重载后保持不变。
+- 本轮最终验证：80 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和桌面/手机完整回放通过；桌面 `1280 = 1280`、手机 `390 = 390`，全部场景无控制台错误。较新的未完成恢复选择不会覆盖历史已完成的 `returned` 证据。产物位于 `output/web-game/rp-recovery-chain-standard-final/` 与 `output/web-game/rp-recovery-chain-e2e/`。
+- 下一实现入口：建立 MP/RP 的不可变“外部复核提交包”，冻结所引用的 Session、对照、恢复链和玩家复述版本；研究员/NPC 只生成补证或候选反馈，真正 `PROVEN` 必须保留为独立裁决入口，不能由提交按钮或最新自述自动获得。随后把 MP + RP + 错误恢复 + 探索候选汇总成初始循环入口的可审计状态。
+- MP/RP 生涯卡已接入追加式外部复核提交包。MP 会冻结玩家迁移对照、基线/新结果证据及证据类型；RP 会冻结标准 Session 全账本、路线复述、恢复选择、来源失败、普通恢复结果与可选回流结果。每类提交独立从 v1 递增，旧版本不替换、不删减，也不持有当前编辑对象的引用。
+- 提交资格只读取当前候选链：MP 必须是 `runtime-candidate`，RP 必须是 `self-explained` 且拥有奖励独立正净标准 Session 与显式普通恢复结果。提交不发金币、活跃或任务奖励，状态固定为 `awaiting-independent-review`；研究员反馈可以绑定最新冻结版本，但仍只生成补证或 `candidate-confirmed`，提交和反馈均不能产生 `PROVEN`。
+- 生涯页同时显示当前可编辑材料和最新冻结包，明确列出版本、冻结来源/Session/恢复阶段、冻结复述以及“后续编辑不会回写本版本”。`render_game_to_text` 暴露完整提交快照和当前文本，便于自动化核对两者分离；旧存档会自动补空提交列表。
+- 本轮最终验证：82 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端通过；构建仅保留既有的主包超过 500 kB 提示。桌面/手机流程均先提交 MP/RP v1，再修改当前对照与路线复述并请求反馈；冻结包继续保留旧文案和净 LOOP 185，反馈绑定 v1，重载后仍有 2 个提交包。桌面 `1280 = 1280`、手机 `390 = 390`，两端无控制台错误。产物位于 `output/web-game/proof-submission-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立初始循环入口的可审计毕业状态，把 MP 提交候选、RP 提交候选、一次显式错误恢复、探索 3 候选与玩家自主方向并列展示；严格区分“材料已提交 / 独立裁决通过 / 尚需补证”，在没有真实独立裁决器前不开放 `PROVEN` 或循环毕业奖励。
+- 初始循环审计已拆成两级：MP/RP 都有冻结提交包时只打开 `entry-preview`；MP、RP、显式错误恢复、探索 3 候选和玩家自主方向五门齐全后进入 `materials-ready-awaiting-adjudication`。每门均保存或输出来源 ID，状态仍固定为 `not-graduated / not-integrated`，不会发 PROVEN、解锁或循环奖励。
+- 探索 3 不读取地图上的静态探索百分比。第二水域候选必须同时拥有 A/B/C 中至少两区域、至少两种 revision/phase 上下文、奖励独立标准路线包和玩家计划—执行—复盘；完整跨场候选还要求苇岸浅湾存在至少两种上下文、真实上岸，以及行为证明或失败链，作为“另一水域探索 2 基础候选”。所有条件仍等待独立裁决。
+- 玩家可在营地合同规定的“一个推荐 + 最多两个备选”中保存自主方向和理由。方向覆盖稳定经营、W5 掌握、猛攻搏金、旧场回流和生涯身份；推荐会读取 BRP、探索缺口和已提交路线，保存只追加意图历史，不自动换场、换路线或抛投。最新选择会成为顶部当前目标，并在营地显示初始循环入口预览。
+- 本轮验证继续保持 82 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端通过；构建只保留既有包体提示。桌面/手机浏览器均从 `entry-preview` 保存“生涯身份”理由，转为 `materials-ready-awaiting-adjudication`；旧场基础来源 2 条、探索 3 为 candidate、五门材料齐全，但毕业仍是 `not-graduated`。重载后方向和审计状态保留，桌面 `1280 = 1280`、手机 `390 = 390`，无控制台错误。证据位于 `output/web-game/initial-loop-audit-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：把已保存的五向自主方向接入营地的可执行“推荐一步 + 最多两个备选”，分别落到熟悉鱼恢复、W5 普通掌握、遮蔽物猛攻、苇岸浅湾回流和生涯身份页面；执行只恢复到可选择状态、不自动抛投。随后定义独立裁决结果的只读导入边界，在没有可信外部结果时继续保持未毕业。
+- 营地现会把玩家最近保存的自主方向固定为第一行动，系统只补最多两个备选；系统推荐若与玩家意图不同，只显示标记而不会静默覆盖。五个落点分别是第二水域 A 区熟悉鱼经营、A 区开阔边缘普通掌握、B 区遮蔽物猛攻、苇岸浅湾芦苇湾回流，以及生涯长期身份页。
+- 四个水域动作只预选水域、点位、路线和下一步说明，并统一停在钓场概览；玩家仍需显式进入水域，收费水域不会绕过门票。动作不会创建/替换 Session、切换钓具、扣金币/门票或自动抛投。生涯动作只切到生涯页，不改当前水域计划。
+- 每次执行都会追加 `choice-ready` 营地行动回执，关联所依据的自主方向选择，并记录原水域与目标水域/点位/路线。旧存档自动补空回执列表；`render_game_to_text` 同时暴露当前三项动作和回执，便于复核页面与保存状态一致。
+- 本轮验证继续保持 82 项自动化测试、TypeScript 类型检查与生产构建通过；构建只保留既有主包体积提示。标准网页游戏客户端通过，专项浏览器在桌面 1280×900 和手机 390×844 上逐一执行五个主方向：两端均无横向溢出或控制台错误，金币 777、门票 2、既有 Session ID 均保持不变，所有水域动作处于 `browse / planning`。证据位于 `output/web-game/initial-loop-actions-standard/` 与 `output/web-game/initial-loop-actions-e2e/`。
+- 下一实现入口：定义独立裁决结果的只读导入边界。导入必须绑定不可变 MP/RP 提交包版本、裁决来源与完整性摘要；本地只能读取并展示 `通过 / 补证 / 驳回`，不能由玩家编辑、研究员反馈或提交按钮伪造。在没有可信外部结果时继续保持 `not-graduated`，且不发 PROVEN、解锁或循环毕业奖励。
+- 独立裁决现有明确的只读信封合同：包含结果 ID、裁决机构、`通过 / 补证 / 驳回`、理由、签发时间、完整性摘要，以及 MP/RP 冻结提交 ID、版本和快照指纹。信封还绑定五门候选材料指纹，因此恢复来源、探索来源或自主方向改变都不会静默沿用旧结论。
+- 导入必须同时通过 `verified-server` 服务适配层证明、机构 ID 一致、载荷指纹一致、两份冻结包一致和当前五门指纹一致。玩家输入、研究员反馈、提交按钮以及缺失/篡改的证明均被拒绝；重复结果 ID 也不能覆盖旧记录。当前原型没有真实服务适配器，所以材料齐全后的默认状态为 `awaiting-trusted-result / not-graduated`。
+- 可信“通过”只追加一条只读裁决事实并把当前审计显示为 `adjudicated-approved / graduated`，不在本地发金币、活跃或循环奖励；“补证/驳回”继续保持未毕业。通过后新建任意自主方向会让候选指纹变化，旧裁决转为 `adjudication-stale` 并立即恢复 `not-graduated`，必须重新独立裁决。
+- 生涯与营地现区分“等待可信结果、通过、补证、驳回、旧裁决过期”，并展示裁决机构、理由、结果 ID 和候选指纹；客户端没有创建、编辑或删除裁决的按钮。MP/RP 冻结包仍保留“等待独立裁决”的自身队列状态，不被本地改写。
+- 本轮验证继续保持 82 项自动化测试、TypeScript 类型检查、生产构建与标准网页游戏客户端通过；伪造载荷、三种可信结论和材料变化过期均有回归。桌面 1280×900 与手机 390×844 浏览器完整走过“材料齐全等待 → 独立通过 → 玩家改变方向 → 旧裁决过期”，两端 `scrollWidth = viewportWidth`、无控制台错误，金币保持 900。证据位于 `output/web-game/adjudication-boundary-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：按 G6 §10 建立 V7 内容量与策略扩展的可审计面，不用完成小时数冒充内容量。先把八个核心情景映射到现有 Session、购买回执、恢复链、回流行动和五向循环证据，区分“已有运行证据 / 仍缺真实玩家样本 / 停止条件风险”；不为凑齐审计而复制一套路亚页面或伪造正式水域、鱼种与平衡数值。
 
 ## 2026-07-20
 
@@ -122,3 +204,179 @@ Active continuation objective: 设计并开发整合中鱼、关卡、门票、�
 
 - 下一轮为松线加入更直观但仍物理一致的线体下垂/水阻表现，并做人工手感校准；不要重新引入基于全局松弛度的硬门控或整线弦向对齐。
 - 后续若要做到完全统一的力传递，可把当前鱼端的标量阻力耦合改成鱼体动态质点与末端约束的双向耦合。
+
+## 2026-07-21 · V7 内容量与策略扩展审计
+
+- 依据 `G6软成长经济初始循环与V7合同-v0.1` §10，把 V7 最低内容面、八个核心场景和九条停止条件落成只读运行审计。审计只读取真实 Session、MP/RP 冻结包、恢复因果链、自主方向回执、路线账本与购买后回归记录；seed 行数和在线小时数都不能直接升级为候选或 validated。
+- 最低内容面现逐项追踪两片水域、W1–W5 压力段、传统/路亚双节奏、四类内容角色、三路线人格、MP/RP/探索 3、稳定/搏金循环与长期身份线。每项明确区分 `missing / partial / candidate`，并单独标注正式内容债、玩家样本债或两者兼有。
+- 八个核心场景现逐项追踪新场旧钓组、普通 W5 先学习、三路线并存、购买后继续原计划、环境迁移、失败恢复、旧场主动回流与无主线循环。钓具购买新增持久回执，后续 Session 只有在同水域、同点位、同路线真实上岸时才算“购买后继续”。
+- 九条停止条件已进入生涯页审计：可由运行时判断的整套换装门槛、旧场废弃、路线全面占优、解释修正缺失、恢复过长、只剩 DAILY/主线与独立路亚壳会给出明确状态；“70% 只理解为更大更贵”和长时在线成长差异固定保留为玩家研究债，不能由本地日志代替。
+- 完整候选夹具达到最低内容面 8/8、核心场景 8/8、运行停线 0，但 `validationStatus` 始终为 `not-validated`。反例把恢复结果改成跨日后会进入 `stop-condition-risk`，证明停止条件不是装饰性文案。
+- 本轮验证：82 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端通过；构建仅保留既有的主包超过 500 kB 提示。桌面 1280×900 与手机 390×844 的完整 MP/RP → 初始循环 → 可信裁决 → 材料变更失效流程均通过；两端 V7 均为 8/8、8/8、0、`not-validated`，无横向溢出和控制台错误。产物位于 `output/web-game/v7-content-audit-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：不要继续扩大 seed 内容量。优先把 V7 审计导出成独立外部样本包，定义 6–8 个标准 Session 的玩家测试记录结构和回流/理解问卷入口；随后用真实玩家样本驱动两条感知停线与路线分布验证。在外部样本不足前保持 V7 为运行候选，禁止宣告正式内容完成。
+
+## 2026-07-21 · V7 外部玩家样本包
+
+- 按《G6 W5 第二淡水水域软成长内容合同》把 6–8 个标准 Session 定义为第二内容段进入后的首个真实样本窗口，而不是在线小时门槛。系统从真实 Session 账本选择最多 8 个、至少 6 个标准批次；每个批次继续要求 45 分钟且至少 3 次有效尝试，循环价值、尝试成本、维修、拟饵损失与一次性奖励分开冻结。
+- 新增匿名玩家研究问卷：记录第二水域是否被理解为新问题或“更大更贵”、普通 W5 是否被认为必须整套换装、revision/phase 修正解释、路线收益/代价、主动回旧场原因、循环后的自主目标与 6–8 Session 节奏。只允许匿名样本编号，不采集姓名或联系方式。
+- 问卷允许原样提交负面回答，并生成 `bigger-pricier / full-set-required / new-water-blocked / daily-mainline-only / session-pacing-concern` 原始风险标记。单个样本不能触发 70% 群体停止线，也不会因答案“不正确”而被客户端拒收；文本语义与总体比例必须由独立研究分析。
+- V7 样本提交只追加不可变 v1/v2… 冻结包，绑定当前运行审计、初始循环候选指纹、MP/RP 版本指纹、6–8 个标准 Session 及其证据、主动回流动作和回流结果。包状态固定为 `awaiting-independent-analysis`，审计快照固定为 `not-validated`，提交不发金币、活跃、任务奖励或毕业状态。
+- 生涯页新增样本资格卡、四项来源检查、匿名问卷编辑器、最新冻结包摘要与 JSON 下载。`render_game_to_text` 只暴露资格与冻结包摘要；下载 JSON 保留完整证据快照与包指纹，便于交给独立研究员聚合。
+- 本轮验证继续为 82 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280×900、手机 390×844 都完成五类负面回答 → 冻结 7 个标准 Session → 下载 JSON → 修改自主方向使旧裁决过期 → 重载，下载指纹与存档一致，两端无横向溢出或控制台错误。产物位于 `output/web-game/v7-player-study-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立独立 V7 群体分析结果的只读导入合同。聚合结果至少需要样本数、样本包指纹集合、三路线选择分布、回流率、“更大更贵”比例、整套换装感知、循环后目标分布和 Session 节奏；只有可信外部来源达到预注册门槛且没有停止线时，才允许把玩家样本债从 pending 更新为 independently-reviewed。正式主题、鱼种与经济债仍不能随玩家问卷一起被宣告完成。
+
+## 2026-07-21 · V7 可信群体分析只读导入
+
+- 新增 V7 群体分析信封：绑定全部匿名样本包的 `submissionId / version / packageFingerprint`，携带外部预注册编号、最小样本数、六个比例门槛、三路线选择分布、七类循环后目标分布、回流率、revision 解释通过率、Session 节奏、循环后继续率、路线全面占优和长时成长差异。客户端不自行发明正式样本数或其余比例门槛。
+- 文档唯一明确的群体阈值“超过 70% 认为第二水域只是鱼更大、东西更贵”由客户端固定核对；整套换装、主动回流、revision 解释、只剩 DAILY/主线、节奏和循环后继续率均读取外部预注册阈值。路线全面占优和长时成长比例拉开使用外部独立分析布尔结果，但仍必须包含在可信签名载荷中。
+- 群体结果只接受 `v7-player-study-analysis-adapter-v1 / verified-server` 传输。导入会验证权威来源、载荷指纹、时间、比例范围、分布和为 1、样本数与绑定数、绑定唯一性、当前最新本地样本指纹，以及群体比例/路线/目标分布不得低于已知本地原始回答的最小占比。结果 ID 只追加，不能覆盖。
+- 三种外部结论分别为 `player-evidence-supported / needs-more-evidence / stop-condition-triggered`。通过必须达到预注册样本数、没有七条群体停止线且节奏/继续率门槛成立；停线必须达到样本数并命中至少一条可重算停止线；补样不能把未定比例宣告为正式停线。
+- V7 审计新增 `not-triggered-independent-study / triggered-independent-study`。可信通过会把七条玩家/分布停止线标为独立研究未触发，并把玩家样本债降为 0；可信停线会覆盖运行时乐观结果并暂停扩量；补样和过期结果继续保留证据债。运行时已触发的恢复过长等事实不会被群体结果洗掉。
+- 新本地样本版本不会删除旧群体结果，但会使其进入 `stale`；改变自主方向等不改变冻结样本的编辑不会误使群体结果过期。无论群体玩家证据通过还是停线，V7 `validationStatus` 始终为 `not-validated`，正式主题、鱼种和经济债继续保留。
+- 生涯页显示只读研究机构、预注册编号、绑定样本数、更大更贵/整套换装/主动回流/循环后继续四个群体指标、结果摘要和不可本地编辑说明；九条停止线逐条显示运行、独立研究或仍待证据的来源状态。
+- 本轮验证保持 82 项自动化测试、TypeScript 类型检查、生产构建和标准网页游戏客户端通过；受控回归覆盖可信通过、补样、七条群体停线、传输篡改、群体比例与本地原始回答矛盾、新版本过期和无奖励边界。桌面 1280×900 与手机 390×844 均完成样本冻结/下载 → 可信群体结果导入 → 七条停止线独立清除 → 自主方向改变 → 重载，绑定 4 个样本、玩家债 0、正式状态仍 not-validated，无横向溢出或控制台错误。产物位于 `output/web-game/v7-independent-study-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：正式内容债不能靠继续增加本地字段解决。应转向 V7 正式主题/鱼种/经济配置的来源适配与证据状态：先建立不覆盖 seed candidate 的版本化配置清单和缺口视图，再只读取权威来源中确实存在的正式字段；若权威数据仍未定，保持缺口并转做 V4b 玩家可读性或 V1–V3 运行证据，不虚构 active 数值。
+
+## 2026-07-21 · V7 正式内容来源清单与缺口视图
+
+- 新增 `buffetfishing-v7-formal-content-manifest 0.1.0`，把第二水域主题与空间、W5 鱼种与搏鱼分布、W5 路线经济与恢复拆成三个独立内容包。每个包登记当前值状态、来源状态、必需字段、字段绑定、激活门、批准引用和生效版本；当前三包全部保持 `seed-candidate`。
+- 清单只把本地 G0/G6/权威决策文档当作责任与治理来源，并精确记录两张上游事实表 revision 325 / 6833。鱼种与经济为“来源已识别、待字段映射”；第二水域正式主题、名称、区域数量、空间资产和叙事身份仍是 `source-gap`。表名或 revision 本身不能算字段绑定。
+- 缺口审计要求每个正式字段同时具备 source range、source revision、`validated / active` 字段状态、evidence ID、批准引用与 effective version。仅修改 UI 标签或包状态会产生 `illegal-formal-upgrade` 完整性错误；非 seed JSON 若没有来源证明也只标记为 `unattested-adapter`。
+- 生涯页新增只读“正式主题、鱼种与经济来源清单”：显示 manifest 版本、来源识别数、字段映射数、完整性错误、运行数据状态，以及三包各自缺失字段和下一激活门。面板没有导入、编辑或激活入口；`render_game_to_text` 同步暴露完整审计。
+- 当前审计结果为 3 个内容包、21 个必需字段、2 个包识别到上游来源、0 个字段完成正式映射、0 个包正式就绪、0 个清单完整性错误，V7 继续为 `not-validated`。
+- 本轮验证：86 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机 V7 流程全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 `1280 = 1280`、手机 `390 = 390`，两端无控制台错误，来源卡片无截断或横向溢出。产物位于 `output/web-game/v7-formal-sources-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：读取 revision 325 / 6833 中与 W5 鱼种、重量、行为、单位时间、消耗、产出和恢复直接相关的实际页签与字段，形成只读字段级 source adapter 草案；只映射源表中确实存在且状态明确的字段，冲突登记等待评审，两表都无答案的字段继续保持 `source_gap`，不直接激活运行值。
+
+## 2026-07-21 · V7 字段级候选来源适配草案
+
+- 以只读方式审计《FG 数值设计 v3》revision 325 和《数值设计总表》revision 6833，并把读取日期、精确页签范围、候选值、来源版本与适配说明登记进 `v7-formal-source-adapter-v0.1`。本轮没有修改任何云端表格，也没有把候选值写入运行配置。
+- 明确拆开三套容易混淆的命名：项目合同中的普通 W5 压力段、V3 表里的“重量段 5”，以及总表中的外部 W2 / 内部 T5。它们目前只能形成候选对应，不能仅因都出现数字 5 就视为同一正式层级。
+- 新增 6 个候选字段绑定：重量分布、搏鱼时长、搏鱼行为、维修成本、单位时间产出和奖励预算。每项都保留 source revision 与精确 range；候选映射与正式映射分开计数，因此清单现在仍是正式字段 0/21、正式就绪 0/3。
+- 鱼种参考库中与“黑鲈/轻路亚入门”相邻的行明确标注为参考字段、不构成玩法或关卡强约束；总表鱼种页也没有检出可直接作为 W5 正式鱼种名单的黑鲈记录。因此鱼种 roster、稀有度、出现率和正式身份仍保持缺口，未从参考行反推。
+- 登记两组待评审冲突：其一是标准搏鱼时长在 V3 的 42 秒、总表标准竿 44 秒 / 渐进钓具 14.2 秒及拟饵篮行 36.8 / 46 秒之间不一致；其二是重量段、外部/内部层级和价值档数量的口径不一致。冲突不会被客户端自动择优或静默覆盖。
+- 生涯页来源清单现在额外显示“候选绑定 6”和“待评审冲突 2”，并在三个内容包中展示首个候选范围和值摘要；该视图仍无编辑、导入或激活入口，运行数据状态保持 `seed-data`，V7 继续为 `not-validated`。
+- 新增 `docs/V7正式内容字段来源适配草案-v0.1.md`，集中记录来源、候选字段、冲突、缺口和正式激活门；单元测试覆盖当前审计、精确 revision/range、标签式非法升级拦截，以及具备证据、批准与生效版本的正向正式夹具。
+- 本轮验证：86 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机 V7 流程全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280 宽与手机 390 宽均无横向溢出或控制台错误，验证产物位于 `output/web-game/v7-formal-sources-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立两个只读裁决合同——W5 基准 profile 选择，以及单位/核算口径映射。裁决结果必须引用授权来源、冲突项、批准记录和生效版本；在外部或授权评审完成前，六个绑定只能保持 candidate，禁止借本地标签升级为正式内容。
+
+## 2026-07-21 · V7 正式内容口径裁决合同
+
+- 新增两个版本化只读裁决信封：`benchmark-profile` 负责 W5/V3 重量段 5/总表外显 W2 与内部 T5 的关系，以及角色、钓具、篮子、成功/失败和时长 profile；`unit-accounting` 负责源单位到网页金币、完整时间分母、四本账和三篮/四价值等级映射。
+- 两个信封都必须绑定当前 manifest 指纹、精确冲突 ID、3 个受影响字段、全部要求的 source ID/revision/range、证据 ID、批准引用和签发时间。只有 `approved` 可携带 `effectiveVersion`；补证/驳回携带伪生效版本会被拒绝。
+- 可信传输固定为 `v7-formal-content-adjudication-adapter-v1 / verified-server`。导入只追加结果，拒绝重复 ID、authority 或载荷指纹不符、错误来源范围、错误时长选择、清单变化、无效换算、奖励预算流入 LOOP，以及现金/资产或耐久重复核算边界缺失。
+- benchmark profile 只能从当前已观察到的 42/44/14.2/36.8/46 秒来源 profile 中显式选择，并同时声明标准角色、钓具、篮子、计时起止和第一不可逆失败定义；不能只写“采用标准值”。
+- 单位合同固定保留 `T_loop_active` 作为循环分母、`T_session` 作为完整 Session 分母和 45–60 分钟标准 Session；`T_context / T_decision / T_switch / T_setup / T_attempt / T_handling / T_recovery / T_idle_active` 全部进入完整主动时间。维修与循环产出只进 LOOP；奖励预算只能进入 GROWTH/DAILY。
+- 生涯页来源面板新增“基准 profile 与单位分账 · 只读结果”：两张卡分别显示绑定冲突、影响字段、精确来源数量和下一门。当前为 `0/2` 授权通过、`awaiting-authorized-decisions`，本地没有创建、编辑、批准或激活入口。
+- 即使测试中的两个完整授权信封都通过，状态也只到 `decisions-approved-awaiting-calibration`；6 条候选绑定、正式字段 0/21、正式包 0/3 与 `not-validated` 均保持不变。清单 revision 变化会让旧裁决进入 `stale-or-invalid`。
+- 新增 `docs/V7正式内容口径裁决合同-v0.1.md`，记录公共信封、两类载荷、可信传输、状态机和下一校准门。`render_game_to_text.v7FormalContentDecisions` 暴露同一份只读审计。
+- 本轮验证：91 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机回放全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280 与手机 390 均无横向溢出或控制台错误，两个裁决卡状态和 `6 candidate` 边界一致。产物位于 `output/web-game/v7-formal-decisions-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：定义独立 `calibrating selection` 包。它只能引用两个可信通过的当前裁决、选择明确的 candidate field、绑定标杆/Session/玩家停止线证据，并保持主题、鱼种 roster、钩牢/张力分布和恢复参数等 source gap 不受影响；没有真实授权结果时只实现合同与反例，不生成本地通过记录。
+
+## 2026-07-21 · V7 正式内容校准选择合同
+
+- 新增 `V7FormalCalibrationSelectionEnvelope`：只有两个当前口径裁决均为可信 `approved` 时，配置服务才能从 manifest 的 candidate binding 中选择字段进入内部校准。selection 精确绑定两个裁决的 kind、result ID、完整信封指纹、批准引用和 effective version。
+- 当前唯一可选范围固定为 6 个已有来源绑定：鱼重分布、搏鱼时长、行为 profile、维修成本、Session 产出和奖励预算。每项都必须逐字匹配 package、source ID、revision 与 range，并携带稳定 config ID、owner domain、unit、valid range、design intent、遥测、通过门和停止门。
+- 字段责任与证据类型分开约束：鱼重/时长需要标杆操作 + Session 分布；行为额外需要信息理解；维修/产出需要经济模拟 + Session 分布；奖励预算额外需要信息理解。证据引用只能来自 selection 冻结的集合，不能在字段卡里引用快照外 ID。
+- 全局证据快照必须绑定 `runtime-package-ready / not-validated` 审计指纹、6–8 个不重复标准 Session、可信 `player-evidence-supported / independently-reviewed` 群体结果及其信封指纹，并要求运行和独立研究停止线为 0。Session 窗口、玩家研究、运行审计、manifest 或任一授权裁决变化都会让旧 selection 过期。
+- source gap 无法借 selection 补齐：第二水域主题/空间、正式鱼种 roster、钩牢/张力分布、U5/BRP5/经营储备/拟饵损失/恢复参数都因没有当前 candidate binding 而被结构性拒绝。
+- 可信传输固定为 `v7-formal-calibration-selection-adapter-v1 / verified-server`，只追加 selection ID，校验 authority、载荷指纹与验证时间。导入不会改写 manifest、运行 seed、正式值状态或任何玩家资源。
+- 生涯页新增只读“只选择内部校准字段，不改写正式清单”面板，显示两裁决、6–8 Session、独立玩家研究和停止线四道门；`render_game_to_text.v7FormalCalibrationSelection` 暴露相同状态。当前真实状态为 `blocked-by-authorized-decisions`、可选 6、已选 0、manifest candidate 仍为 6。
+- 正向测试夹具能把 6 个字段全部冻结到 `calibration-selection-recorded`，但正式字段仍为 0/21、正式包 0/3、`not-validated`。反例覆盖缺失裁决、source gap、错误 range、重复字段、少于 6 个 Session、触发停止线、旧裁决和运行审计变化。
+- 新增 `docs/V7正式内容校准选择合同-v0.1.md`，完整记录前置门、六字段白名单、逐字段证据、冻结快照、可信传输和状态机。资料检索按本地优先完成；现有合同已足够，不需要重复读取飞书。
+- 本轮验证：95 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机回放全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280 与手机 390 均无横向溢出或控制台错误，产物位于 `output/web-game/v7-calibration-selection-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：定义逐字段 `CalibrationEvidence` 冻结包和独立结果。每份必须保存目标/假设、配置 revision、环境与版本、熟练度/路线/Session 分组、样本量与异常剔除、原始分布、预注册门槛、结论、风险和负责人；没有真实 selection 时只实现合同、资格和反例，不生成本地通过记录。
+
+## 2026-07-21 · V7 逐字段校准证据与独立复核合同
+
+- 新增逐字段 `V7FormalCalibrationEvidenceEnvelope`：精确绑定当前 selection、config、field、source revision 与 calibration version，保存目标/假设、环境/build、熟练度/路线/Session 分组、样本和异常剔除、原始分位数分布、预注册门槛、可复算结果、结论、风险、停止线和负责人。
+- 校验拒绝 selection 外 Session、错误 revision、空分组、样本/剔除计数矛盾、分位数无序、原始样本引用缺失，以及 observed value/passed 与冻结分布不一致。失败门槛和风险可以被诚实记录，但不能被独立结果宣告通过。
+- 新增 `V7FormalCalibrationReviewEnvelope`：可信独立复核必须逐字段覆盖当前 selection，并精确绑定每份 evidence 的 ID 与完整指纹。汇总结论按 `calibration-rejected > needs-more-evidence > validated-for-config-review` 计算，禁止乐观覆盖字段失败。
+- 可信传输分别固定为 `v7-formal-calibration-evidence-adapter-v1` 与 `v7-formal-calibration-review-adapter-v1` 的 `verified-server` 通道；两类 ID 都只追加，校验 authority、载荷指纹与时间。selection 或 evidence 指纹变化会使旧链路过期。
+- 生涯页新增只读“逐字段冻结原始分布”面板，显示选择字段、证据包、独立复核与正式状态；`render_game_to_text.v7FormalCalibrationEvidence` 暴露同一状态。当前真实状态没有授权 selection，因此保持 `blocked-by-calibration-selection`、0 证据包、0 复核字段和 `not-validated`，没有本地生成或批准入口。
+- 正向夹具证明 6 个字段的完整证据可进入 `evidence-packages-ready-awaiting-independent-review`，独立通过后也只到 `independently-reviewed-awaiting-config-release`；正式字段仍为 0/21、正式包 0/3。反例覆盖无 selection、分布无序、伪造门槛结果、未决风险强行通过和旧 selection 指纹。
+- 新增 `docs/V7正式内容校准证据与独立复核合同-v0.1.md`，记录冻结字段、复核责任、传输、过期和状态机。
+- 本轮验证：99 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机回放全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280 与手机 390 均无横向溢出或控制台错误，当前证据状态为 `blocked-by-calibration-selection / 0 / 0 / not-validated`。产物位于 `output/web-game/v7-calibration-evidence-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：定义签名 `validated → active` 配置发布清单。必须绑定逐字段 evidence/review、批准记录、effective version、回滚 revision、灰度范围和停止线；没有真实证据链时仍只实现发布合同、资格与反例，不生成本地 active 配置。
+
+## 2026-07-21 · V7 正式配置签名发布合同
+
+- 新增 `V7FormalConfigReleaseEnvelope`，把父 manifest、完整目标 manifest、当前 selection、逐字段 evidence、独立 review、release/effective version 和 6 个 `validated → active` 字段迁移绑定在同一签名载荷中。
+- 发布不会接受“只把 6 个字段签 active”的部分清单：目标 manifest 的三类正式内容包必须全部 `formal-config-ready`，并且没有 source gap、candidate/calibrating、空白字段、历史默认、完整性错误或未决冲突。当前真实 manifest 仍为 0/3，因此无法绕过缺口。
+- 每个字段必须逐字匹配 selection 与目标 manifest 的 source ID/revision/range、config、owner 和 unit，并绑定当前 evidence ID/指纹、独立 review、active revision、effective version 和适配值指纹。目标 manifest 也必须回引本次 evidence。
+- 发布批准拆为 `product / numeric / configuration-release` 三个不重复角色；各自保存 authority、批准引用和批准时间，缺一即拒绝。
+- 灰度固定为 `canary-to-full`：受众比例严格递增、从部分受众开始并最终到 100%，每段有最小观察时长。监控集合必须完整覆盖九条 V7 停止线，任一触发即暂停。
+- 回滚计划必须包含不同于本次 active revision 的 rollback revision、上版配置快照、运行手册、负责人、最大回滚时间和自动停止线策略。
+- 可信传输固定为 `v7-formal-config-release-adapter-v1 / verified-server`，release ID 只追加。签名导入只产生 `awaiting-deployment-receipt` 记录，不修改 seed、玩家资源或当前运行配置；没有可信部署回执时仍是 `not-active / not-validated`。
+- 生涯页新增只读“完整三包、双评审、灰度与回滚缺一不可”面板，`render_game_to_text.v7FormalConfigRelease` 同步暴露发布阶段、正式包、可发布/已发布字段和 activation 状态。当前真实状态保持 `blocked-by-calibration-review / 0/3 / 0 / not-active`。
+- 正向夹具证明完整 21 字段目标 manifest 和 6 字段发布清单可以进入 `signed-release-recorded`，但仍等待部署回执；反例覆盖无复核、部分 manifest、缺三方批准、漏九条停止线、灰度倒退、只发布 5/6 字段和父 manifest 变化。
+- 新增 `docs/V7正式配置签名发布合同-v0.1.md`，记录前置门、字段绑定、批准、灰度、停止线、回滚和状态机。
+- 本轮验证：103 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机回放全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280 与手机 390 均无横向溢出或控制台错误，发布状态为 `blocked-by-calibration-review / 0/3 / 0 / not-active / not-validated`。产物位于 `output/web-game/v7-formal-release-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立部署与灰度阶段回执。回执必须绑定 release 指纹、实际部署 revision、受众比例、观察窗口、九条停止线快照和回滚结果；只有可信回执才能进入 active-canary / active-full，触发停止线必须 held/rolled-back。
+
+## 2026-07-21 · V7 正式配置部署与灰度回执
+
+- 新增 `V7FormalDeploymentReceiptEnvelope`：逐阶段绑定 release 完整指纹、deployment revision、配置制品、签名受众比例、全部发布字段 revision/适配值指纹、观察窗口、九条停止线快照和 activated/held/rolled-back 结论。
+- 激活阶段必须严格按 `canary → expanded → full` 签名顺序推进，实际受众比例逐阶段精确匹配。activated 回执必须达到各阶段最小观察小时；观察不能早于 effective time，签发不能早于观察结束。
+- 九条停止线必须逐条保存状态、观察时间和证据引用。任一 triggered 都禁止 activated；held/rolled-back 必须明确至少一条触发停止线，终止状态后禁止继续追加扩量回执。
+- 回滚精确绑定签名 rollback revision，保存开始/完成时间和验证引用，并校验不超过 maximum rollback minutes。rolled-back 后 active audience 与 active fields 归零；held 保留最近已激活受众但停止扩量。
+- 回执链派生 `awaiting-canary-receipt / active-canary / active-rollout / active-full / held / rolled-back / stale-or-invalid`。只有全部签名阶段都有可信 activated 回执时才是 `active-full / active`；canary 与中间扩量只算 `partially-active`。
+- 可信传输固定为 `v7-formal-deployment-receipt-adapter-v1 / verified-server`，receipt ID 只追加。导入不会修改玩家资源；active 只作为当前可信外部部署事实派生。
+- 生涯页新增只读“阶段顺序、观察窗口、停止线与回滚共同决定 active”面板，`render_game_to_text.v7FormalDeployment` 同步暴露阶段进度、active 受众、active 字段、停止线和最新回执。当前真实状态保持 `blocked-by-signed-release / 0/0 / 0% / not-active`。
+- 正向夹具覆盖 canary 10% → expanded 50% → full 100%，最终才进入 `active-full`；反例覆盖无签名发布、跳级、观察不足、字段 revision 篡改、带停止线却 activated、held 后继续扩量，以及触发停止线后的完整回滚。
+- 新增 `docs/V7正式配置部署与灰度回执合同-v0.1.md`，记录回执字段、顺序、观察、停止线、回滚和状态机。
+- 本轮验证：107 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机回放全部通过；构建仅保留既有主包超过 500 kB 提示。桌面 1280 与手机 390 均无横向溢出或控制台错误，当前部署状态为 `blocked-by-signed-release / 0/0 / 0% / 0 active fields / not-active`。产物位于 `output/web-game/v7-formal-deployment-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立运行配置解析与受众命中合同。只有命中当前可信 active 阶段的客户端可读取对应 target manifest；未命中、held、rolled-back 或回执过期时继续读取上一个可信 active revision，并暴露实际 config provenance。
+
+## 2026-07-21 · V7 运行配置受众命中与 provenance
+
+- 新增匿名可信 `V7FormalAudienceAssignmentEnvelope`：绑定当前 release/active receipt 完整指纹、灰度阶段、受众比例、受众范围、匿名 subject hash、分桶版本、0–9999 basis points、eligible 与过期时间；客户端不保存原始账户或设备标识。
+- 分桶命中规则固定为 `eligible && bucketBasisPoints < audiencePercent × 100`。10% 灰度严格命中 0–999，1000 起回退；100% 仅覆盖 eligible 受众。证明必须随 active receipt 更新，旧阶段或过期证明不能沿用。
+- held 只保留暂停前已签发、仍有效且命中最近 active receipt 的受众；held 后的新证明被拒绝。rolled-back、回执过期或 active 链失效时全部关闭 target 读取权。
+- 新增 `resolveV7FormalRuntimeConfig`：统一派生 `seed-candidate / previous-active / active-release`。未命中、证明缺失/过期、回滚或链路失效时回退到签名 rollback revision、快照引用和新增的快照指纹；没有发布链时继续读取明确标记的 `runtime-seed-adapter-v2`。
+- 完整 provenance 保存 release/receipt/assignment ID 与指纹、target manifest、配置制品、实际 config revision、effective version 和逐字段 active revision/适配值指纹。只有 `active-target-config` 返回 `active-target-authorized`。
+- 可信传输固定为 `v7-formal-audience-assignment-adapter-v1 / verified-server`，assignment ID 只追加。运行解析不发资源、不修改玩家进度，也不允许客户端自选灰度。
+- 生涯页新增只读“匿名受众证明决定目标配置读取权”面板，`render_game_to_text.v7FormalRuntimeConfig` 同步暴露读取权限、受众状态、配置来源、revision 和 provenance 链。当前真实状态为 `seed-candidate / active-target-denied / runtime-seed-adapter-v2`。
+- 正向夹具覆盖 canary 命中、边界未命中、full 最高分桶、held 保留旧受众；反例覆盖无 active 部署、证明过期、held 后新签发与 rolled-back 回退。
+- 新增 `docs/V7运行配置受众命中与来源解析合同-v0.1.md`，记录匿名证明、命中规则、held/rollback、provenance 与解析状态。
+- 本轮验证：111 项自动化测试、TypeScript 类型检查、生产构建、标准网页游戏客户端和完整桌面/手机回放全部通过；构建仅保留既有主包超过 500 kB 提示。浏览器检查后修正 provenance 制品卡被生涯页全局 `article` 最小高度拉伸的问题；桌面 1280 与手机 390 均无横向溢出或控制台错误，真实解析保持 `seed-candidate / active-target-denied / runtime-seed-adapter-v2`。产物位于 `output/web-game/v7-runtime-config-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：把 resolver 接入 V7 正式字段读取适配层，并在每个 Session evidence 中冻结实际 config revision、release/receipt/assignment provenance；禁止业务代码绕过 resolver 直接读取 target manifest。
+
+## 2026-07-21 · V7 正式字段读取与 Session provenance 冻结
+
+- 新增统一 `V7_FORMAL_RUNTIME_FIELD_IDS` 与 `V7FormalRuntimeFieldRead`，覆盖当前已有来源绑定的 6 个字段：鱼重、搏鱼时长、行为、维修、Session 产出与奖励预算。每项只返回带制品指纹的字段引用和候选来源 range/revision，不暴露可被强转成正式值的未知正文。
+- 读取状态明确分为 `local-seed-candidate / external-active-reference / external-fallback-reference`。当前本地仍由 `runtime-seed-adapter-v2` 提供候选运行值；active/fallback 只有签名外部制品引用，未接入正文解码前不得直接参与计算。
+- 新增 `V7FormalSessionConfigSnapshot`，在 Session 开始时冻结 resolver stage、读取权限、实际 source、config artifact/revision、release/receipt/assignment、target manifest、6 个字段引用、captured time 和可复算 fingerprint。
+- 游戏业务不再导出无绑定的 Session 创建函数；水域进入、路线切换、复投和失败恢复换路线统一经过 `startRuntimeBoundRouteSession`。同路线继续复用原 Session 快照，强制重入或换路线才重新解析。
+- 搏鱼跨页载荷携带完整快照，成功/失败结算都只复制开始时的 provenance，不在结算时重新调用 resolver。旧存档里没有快照的活动 Session 会被清除并在下一次操作重建，避免继续生成无来源证据。
+- 生涯页运行配置面板新增 `LATEST SESSION · FROZEN PROVENANCE`，显示实际制品、6 个字段引用、source、revision 和快照指纹；`render_game_to_text.latestSessionConfigSnapshot` 暴露同一审计数据。
+- 新增 `docs/V7正式字段读取与Session来源冻结合同-v0.1.md`，记录字段白名单、三种访问状态、冻结边界、跨页规则、唯一入口、兼容策略和下一物化门。
+- 新增 3 项适配器测试并扩展 Session/结算测试；当前共 114 项自动化测试全部通过，TypeScript 类型检查和生产构建通过，构建只保留既有主包超过 500 kB 提示。
+- 标准网页游戏客户端与完整桌面/手机回放通过。桌面 1280、手机 390 均冻结 `seed-candidate / runtime-seed-adapter-v2 / 6 fields / fp1-721c0764-2763`，无横向溢出或控制台错误；产物位于 `output/web-game/v7-session-provenance-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立签名配置制品获取与强类型解码合同。只有 artifact fingerprint、字段 schema、单位、完整字段集合和逐项 adapted-value fingerprint 全部通过，才允许把 active/fallback 引用原子物化成运行值；失败必须整包回退，禁止部分正式值与 seed 混用。
+
+## 2026-07-21 · V7 签名配置制品与六字段原子物化
+
+- 新增只追加 `V7FormalConfigArtifactEnvelope/Record` 与可信传输 `v7-formal-config-artifact-adapter-v1 / verified-server`。制品精确绑定 resolver 当前 release、deployment receipt、target manifest、artifact ref/fingerprint、config revision 和 effective version。
+- 六个运行字段改为判别式强类型正文：W5 bounded-triangular 鱼重、成功/失败搏鱼时长分位数、开阔/结构行为参数、三策略维修成本、三路线标准 Session 产出，以及明确排除 LOOP 的奖励预算。
+- 顶层、字段层与嵌套 value 全部执行 exact-key、单位、有限数、范围、分位数顺序和完整路线/策略映射校验。未知键、缺失键、NaN/Infinity、负成本或奖励混入 LOOP 都会拒绝整个制品。
+- 完整信封指纹必须等于 resolver 授权的制品指纹；active 正文的每个字段还必须逐项匹配部署回执的 active revision 与 adapted-value fingerprint。active source 只接受 active-deployment，previous-active 只接受 rollback-snapshot。
+- 新增 `resolveV7FormalRuntimeMaterialization`，派生 `seed-candidate / artifact-required / materialized-active / materialized-fallback / stale-or-invalid`。只有 6/6 全部通过才返回冻结的强类型 values；缺一字段、正文缺失、旧指纹或任一字段指纹不符均返回 `values = null`，applied source 原子回到 seed-safe。
+- Session 快照新增 requested source 与 applied source 分离、materialization stage、artifact ID/指纹、物化字段数和原子回退原因。只有完整物化时字段读取状态才升级为 `materialized-active-value / materialized-fallback-value`。
+- 生涯页新增只读 `SIGNED ARTIFACT · ATOMIC MATERIALIZATION` 卡片，`render_game_to_text.v7FormalRuntimeMaterialization` 同步暴露 requested/applied source、正文、字段数、问题与摘要。本地没有生成、编辑或旁路导入口。
+- 新增 5 项制品正反例测试：完整六字段物化、五字段整包拒绝、字段指纹不符、旧正文指纹和正文缺失 seed-safe。当前共 119 项自动化测试全部通过，TypeScript 类型检查和生产构建通过；构建只保留既有主包超过 500 kB 提示。
+- 标准网页游戏客户端与完整桌面/手机回放通过。桌面 1280、手机 390 均显示 `seed-candidate / requested seed / applied seed / 0 of 6`，Session 仍冻结 6 个 seed 引用；无横向溢出或控制台错误。产物位于 `output/web-game/v7-config-artifact-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 新增 `docs/V7签名配置制品与原子物化合同-v0.1.md`。下一实现入口：建立只读 `V7RuntimeView` 并让六个真实消费者只从 Session 冻结视图读取——W5 鱼重抽样、FightLab 时长/行为、维修成本、标准 Session 产出和奖励预算；同一 Session 不得跨 revision 重读。
+
+## 2026-07-21 · V7 Session 冻结 RuntimeView 与六字段消费者
+
+- 新增唯一只读 `V7RuntimeView`：从 Session snapshot 指定的 artifact ID 重建，重新核对完整正文指纹、config revision、artifact ref、六字段读取状态和逐字段 adapted-value fingerprint。任一不一致时 view 整体回到 `seed-candidate / runtime-seed-adapter-v2 / values null`。
+- 第二水域中鱼重量接入 `fish.weight_distribution`，用一次原有随机 roll 经过 bounded-triangular 逆 CDF 得到 kg；seed 路径仍使用既有 expected weight variance，随机调用数量不变。
+- pending fight 跨页冻结完整 RuntimeView。FightLab 将 success P50 相对 42 秒基线映射到耐力，将 burst multiplier 接入爆发输出力，将 open-water nearshore seconds 接入近岸转向持续时间，并将 cover pressure multiplier 接入向结构接近的加速度；text state 同步暴露来源、revision 和时长/行为参数。
+- `economy.repair_cost` 同时进入第二水域每次尝试的 maintenance reserve 和主动维修实付；付款仍进入 Session adjustment ledger，由既有预留→实付调节避免双算。
+- `economy.session_output` 不强行覆盖单鱼售价，而是随成功/失败 evidence 冻结为路线标准 Session 目标；ledger 新增实际、目标、variance、consumer source 和 revision，保持真实产出分布可见。
+- `economy.reward_budget` 将等级/成长金币合并后限制在 one-time cap，并按当天已发 DAILY 增量计算 remaining daily cap；LOOP 鱼价和订单回收价值不受 DAILY cap 削减。
+- 生涯页 Session provenance 卡新增 consumer view 行，显示 applied source 与 6/6 values loaded 或 seed fallback；`render_game_to_text.v7RuntimeConsumerView` 暴露同一事实。路线账本仅在正式目标存在时增加“实际 / 目标 / 差异”行。
+- 新增 5 项消费者测试：冻结正文重建与篡改回退、三角鱼重、维修/Session目标、一次性与 DAILY 奖励分账、FightLab 时长与行为物理。合成 active 制品分别验证 2.71 kg、22 维修预留、11 主动维修、200 LOOP 目标、5/1 奖励 cap、84 秒时长和 1.9/1.6 行为乘数。
+- 新增 `docs/V7Session冻结运行视图与字段消费合同-v0.1.md`，记录唯一读取路径、六字段消费语义、跨页冻结和可观测性。本地资料已足够，不需要重复读取飞书。
+- 当前共 124 项自动化测试全部通过，TypeScript 类型检查和生产构建通过；构建只保留既有主包超过 500 kB 提示。标准网页游戏客户端与完整桌面/手机回放通过，桌面 1280、手机 390 均为 `consumer seed / runtime-seed-adapter-v2 / values not loaded / no integrity issue`，无横向溢出或控制台错误。产物位于 `output/web-game/v7-runtime-consumers-standard/` 与 `output/web-game/proof-submission-e2e/`。
+- 下一实现入口：建立只追加运行遥测回执。每个 Session 汇总 config revision、六字段消费确认、实际鱼重/搏鱼时长、维修、产出 variance 和奖励预算使用量；可信遥测服务按 release/receipt/assignment 聚合并回写九条停止线，客户端不能自证灰度成功。

@@ -47,6 +47,20 @@ npm test
 npm run build
 ```
 
+## 可选的 V7 遥测端点
+
+默认不进行任何外部遥测请求。需要连接可信接收服务时，复制 `.env.example` 并配置：
+
+```text
+VITE_V7_RUNTIME_TELEMETRY_ENDPOINT=https://telemetry.example.com/v1/runtime-observations
+```
+
+生产端点必须使用 HTTPS；本地联调只允许 `http://localhost` 或 `http://127.0.0.1`。客户端 outbox 会持久保存未确认包、使用 package fingerprint 作为幂等键并退避重试。HTTP 200/202 本身不算持久化成功，响应仍必须符合签名 ingest wire schema，才能导入可信 receipt。
+
+同一 endpoint 的 `GET` 同步通道会在至少三个包可信持久化后拉取严格的 aggregate/deployment wire。客户端必须先导入并重算验证 aggregate，再把下一份部署回执交给完整签名发布链复核；同步结果为空时会保持等待并限频轮询。
+
+本地端到端联调可运行 `npm run dev:telemetry-fixture`。该模式只在显式环境开关下挂载内存服务替身，支持幂等持久化、三 Session 聚合窗口、九条停止线测试策略和下一阶段部署回执；生产构建不会默认启用此路由。
+
 ## 持续集成
 
 推送到 `main`、提交 Pull Request 或手动触发 GitHub Actions 时，会自动执行：

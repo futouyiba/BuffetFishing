@@ -7,6 +7,8 @@ import type {
   RodPower
 } from "./types";
 import { adjustXpbdLineRestLength, initializeXpbdLine, stepXpbdLine } from "./xpbdLine";
+import type { V7RuntimeView } from "../domain/v7RuntimeView";
+import type { FightRiskProfile } from "./types";
 
 export const LAB_WIDTH = 960;
 export const LAB_HEIGHT = 600;
@@ -80,6 +82,15 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
     mode: "debug",
     paused: false,
     elapsedMs: 0,
+    runtimeConfig: {
+      appliedSource: "seed-candidate",
+      configRevision: "runtime-seed-adapter-v2",
+      successDurationTargetSeconds: null,
+      failureDurationTargetSeconds: null,
+      burstForceMultiplier: 1,
+      nearshoreTurnSeconds: 1.35,
+      structurePressureMultiplier: 1
+    },
     configuration: {
       linePreset: resolved.linePreset,
       rodPower: resolved.rodPower,
@@ -247,6 +258,24 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
   return state;
 }
 
+export function applyV7RuntimeViewToFightLab(state: FightLabState, view: V7RuntimeView | undefined, profile: FightRiskProfile): void {
+  const duration = view?.values?.["fight.duration_distribution"];
+  const behavior = view?.values?.["fight.behavior_profile"];
+  if (!view || !duration || !behavior) return;
+  const durationScale = clamp(duration.successP50Seconds / 42, 0.5, 2);
+  state.fish.endurance = Math.min(3.2, state.fish.endurance * durationScale);
+  const selected = profile === "w5-cover" ? behavior.cover : behavior.openWater;
+  state.runtimeConfig = {
+    appliedSource: view.appliedSource,
+    configRevision: view.configRevision,
+    successDurationTargetSeconds: duration.successP50Seconds,
+    failureDurationTargetSeconds: duration.failureP50Seconds,
+    burstForceMultiplier: selected.burstForceMultiplier,
+    nearshoreTurnSeconds: profile === "w5-cover" ? state.runtimeConfig.nearshoreTurnSeconds : behavior.openWater.nearshoreTurnSeconds,
+    structurePressureMultiplier: profile === "w5-cover" ? behavior.cover.structurePressureMultiplier : 1
+  };
+}
+
 export function stepFightLab(state: FightLabState, dtSeconds: number): void {
   if (state.fight.outcome !== "active") return;
   state.elapsedMs += dtSeconds * 1000;
@@ -409,7 +438,8 @@ function stepFish(state: FightLabState, dtSeconds: number): void {
   fish.maxStamina = 100 * fish.endurance;
   const staminaRatio = fish.stamina / Math.max(1, fish.maxStamina);
   const staminaMultiplier = 0.42 + 0.58 * Math.pow(staminaRatio, 0.7);
-  fish.outputForce = fish.strength * BEHAVIOR_FORCE[fish.behavior] * staminaMultiplier;
+  const behaviorMultiplier = fish.behavior === "burst" ? state.runtimeConfig.burstForceMultiplier : 1;
+  fish.outputForce = fish.strength * BEHAVIOR_FORCE[fish.behavior] * behaviorMultiplier * staminaMultiplier;
   fish.stamina = clamp(
     fish.stamina + BEHAVIOR_STAMINA[fish.behavior] * dtSeconds,
     0,
@@ -446,7 +476,7 @@ export function stepSpatialEvent(state: FightLabState, dtSeconds: number): void 
 
   const cycleSeconds = (state.elapsedMs / 1000) % 11;
   const escapeRecoveryActive = state.elapsedMs < spatial.structureEscapeUntilMs;
-  const continuingNearshoreTurn = spatial.event === "nearshore-turn" && spatial.eventElapsed < 1.35;
+  const continuingNearshoreTurn = spatial.event === "nearshore-turn" && spatial.eventElapsed < state.runtimeConfig.nearshoreTurnSeconds;
   let nextEvent: FightLabState["spatial"]["event"] = continuingNearshoreTurn
     ? "nearshore-turn"
     : escapeRecoveryActive
@@ -505,8 +535,8 @@ export function stepSpatialEvent(state: FightLabState, dtSeconds: number): void 
     const distance = Math.max(EPSILON, spatial.structureDistance);
     const lateralResponse = state.controls.moveAxis < 0 || state.controls.rodAxis > 0;
     const response = lateralResponse ? 0.38 : 1;
-    state.fish.velocityX += (dx / distance) * 92 * response * dtSeconds;
-    state.fish.velocityY += (dy / distance) * 72 * response * dtSeconds;
+    state.fish.velocityX += (dx / distance) * 92 * state.runtimeConfig.structurePressureMultiplier * response * dtSeconds;
+    state.fish.velocityY += (dy / distance) * 72 * state.runtimeConfig.structurePressureMultiplier * response * dtSeconds;
     if (lateralResponse) {
       state.fish.velocityX -= (dx / distance) * 44 * dtSeconds;
       state.fish.velocityY -= (dy / distance) * 34 * dtSeconds;
@@ -771,6 +801,7 @@ export function serializeFightLabState(state: FightLabState): FightLabTextState 
     mode: state.mode,
     paused: state.paused,
     elapsedMs: Math.round(state.elapsedMs),
+    runtimeConfig: { ...state.runtimeConfig },
     configuration: { ...state.configuration },
     player: {
       ...state.player,

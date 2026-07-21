@@ -1,0 +1,224 @@
+{
+  "diagrams": [
+    {
+      "name": "01-core-journey",
+      "direction": "down",
+      "title": "BuffetFishing 核心作钓旅程｜频繁切场、一次尝试、证据回流",
+      "groups": [
+        {
+          "id": "discover",
+          "label": "作钓前：形成计划",
+          "kind": "planning",
+          "direction": "right",
+          "nodes": [
+            {"id": "water", "label": "水域比较\n天气 · 准入 · 稀有记录 · 上次计划", "kind": "screen"},
+            {"id": "venue", "label": "钓场情报\n地图主层 · 遮蔽物 · 公共渔获 · 新鲜度", "kind": "screen"},
+            {"id": "plan", "label": "当前计划\n目标 · 点位 · 水层 · 饵/钓组 · 策略 · 风险", "kind": "decision"}
+          ]
+        },
+        {
+          "id": "attempt",
+          "label": "活跃尝试：一级导航锁定",
+          "kind": "attempt",
+          "direction": "right",
+          "nodes": [
+            {"id": "waiting", "label": "等待/呈现\n环境快照 · 工作层 · 轻量修正", "kind": "screen"},
+            {"id": "bite", "label": "咬口/刺鱼\n唯一信号 · 时机 · 方向 · 钩牢建立", "kind": "decision"},
+            {"id": "fight", "label": "搏鱼\n一个主风险 · 一个动作 · 张力/钩牢/STA/线量", "kind": "decision"}
+          ]
+        },
+        {
+          "id": "learn",
+          "label": "结算后：理解并选择下一步",
+          "kind": "outcome",
+          "direction": "right",
+          "nodes": [
+            {"id": "settle", "label": "尝试结算\n揭晓 · 首个不可逆事件 · 主因 · 建议", "kind": "screen"},
+            {"id": "next", "label": "下一动作\n再抛 · 调整 · 处理 · 移动 · 离场", "kind": "decision"},
+            {"id": "memory", "label": "证据回流\n保留计划、环境版本、公共/个人记录", "kind": "evidence"}
+          ]
+        },
+        {
+          "id": "support",
+          "label": "外围系统：仅在尝试前后进入",
+          "kind": "support",
+          "direction": "right",
+          "nodes": [
+            {"id": "tackle", "label": "钓具/钓组\n购买 · 搭配 · 预设 · 维修", "kind": "support"},
+            {"id": "growth", "label": "角色/探索\n属性成长 · 等级准入 · 区域解锁", "kind": "support"},
+            {"id": "daily", "label": "活跃/鱼市/任务\n每日封顶 · 经验追赶 · 一次性推进", "kind": "support"}
+          ]
+        }
+      ],
+      "notes": [
+        {"id": "rule", "label": "核心因果链\n证据 → 计划 → 操作 → 结果 → 下一步", "kind": "anchor"},
+        {"id": "conceal", "label": "上岸前隐藏\n鱼种 · 重量 · 品质 · 价值", "kind": "constraint"}
+      ],
+      "edges": [
+        {"from": "rule", "to": "discover.water", "label": "开始"},
+        {"from": "discover.water", "to": "discover.venue", "label": "选水域"},
+        {"from": "discover.venue", "to": "discover.plan", "label": "形成假设"},
+        {"from": "discover.plan", "to": "attempt.waiting", "label": "抛投"},
+        {"from": "attempt.waiting", "to": "attempt.bite", "label": "有效咬口"},
+        {"from": "attempt.bite", "to": "attempt.fight", "label": "建立钩牢"},
+        {"from": "attempt.fight", "to": "learn.settle", "label": "成功或失败"},
+        {"from": "learn.settle", "to": "learn.next", "label": "理解结果"},
+        {"from": "learn.next", "to": "learn.memory", "label": "保存证据"},
+        {"from": "discover.plan", "to": "support.tackle", "label": "补齐配置", "dashed": true},
+        {"from": "discover.water", "to": "support.growth", "label": "查看准入", "dashed": true},
+        {"from": "learn.next", "to": "support.daily", "label": "结算推进", "dashed": true},
+        {"from": "conceal", "to": "attempt.bite", "label": "限制", "dashed": true},
+        {"from": "conceal", "to": "attempt.fight", "label": "限制", "dashed": true}
+      ]
+    },
+    {
+      "name": "02-screen-information-priority",
+      "direction": "down",
+      "title": "四个关键决策面｜P0 首屏、P1 展开、P2 调试分层",
+      "groups": [
+        {
+          "id": "questions",
+          "label": "每屏只回答一个问题",
+          "kind": "anchor",
+          "direction": "right",
+          "nodes": [
+            {"id": "qmap", "label": "这里值得钓吗？", "kind": "decision"},
+            {"id": "qplan", "label": "这次要验证什么？", "kind": "decision"},
+            {"id": "qfight", "label": "现在最大风险是什么？", "kind": "decision"},
+            {"id": "qsettle", "label": "什么首先决定了结果？", "kind": "decision"}
+          ]
+        },
+        {
+          "id": "p0",
+          "label": "P0｜普通玩家首屏",
+          "kind": "primary",
+          "direction": "right",
+          "nodes": [
+            {"id": "map", "label": "钓场情报\n天气 · 主地图层 · 公共渔获 · 目标匹配 · 主要风险", "kind": "screen"},
+            {"id": "plan", "label": "当前计划\n目标 · 点位/水层 · 饵/钓组 · 策略 · 成本/时长", "kind": "screen"},
+            {"id": "fight", "label": "搏鱼 HUD\n主风险+动作 · 张力 · 钩牢 · STA · 泄力 · 线量", "kind": "screen"},
+            {"id": "settle", "label": "结算\n揭晓/失败类型 · 首个不可逆事件 · 主因 · 下一步", "kind": "screen"}
+          ]
+        },
+        {
+          "id": "p1",
+          "label": "P1｜主动展开的解释层",
+          "kind": "secondary",
+          "direction": "right",
+          "nodes": [
+            {"id": "map", "label": "记录新鲜度 · 样本偏差 · 支持/反对证据", "kind": "evidence"},
+            {"id": "plan", "label": "钓组短板 · 方案替代 · 来源更新时间", "kind": "evidence"},
+            {"id": "fight", "label": "部件风险 · 空间事件 · 行为预兆", "kind": "evidence"},
+            {"id": "settle", "label": "最多两个贡献因素 · 价值分账 · 保留证据", "kind": "evidence"}
+          ]
+        },
+        {
+          "id": "p2",
+          "label": "P2｜实验室/开发调试，不进入玩家 HUD",
+          "kind": "debug",
+          "direction": "right",
+          "nodes": [
+            {"id": "map", "label": "生态 revision · 原始图层权重", "kind": "debug"},
+            {"id": "plan", "label": "字段 provenance · source_gap", "kind": "debug"},
+            {"id": "fight", "label": "XPBD 节点 · 原始力/矩 · AI 状态", "kind": "debug"},
+            {"id": "settle", "label": "完整事件日志 · 原因码时间线", "kind": "debug"}
+          ]
+        }
+      ],
+      "notes": [
+        {"id": "rule", "label": "同一事实投影到不同层级\nUI 不在各页面重新计算结论", "kind": "constraint"}
+      ],
+      "edges": [
+        {"from": "questions.qmap", "to": "p0.map", "label": "限定内容"},
+        {"from": "questions.qplan", "to": "p0.plan", "label": "限定内容"},
+        {"from": "questions.qfight", "to": "p0.fight", "label": "限定内容"},
+        {"from": "questions.qsettle", "to": "p0.settle", "label": "限定内容"},
+        {"from": "p0.map", "to": "p1.map", "label": "展开"},
+        {"from": "p0.plan", "to": "p1.plan", "label": "展开"},
+        {"from": "p0.fight", "to": "p1.fight", "label": "展开"},
+        {"from": "p0.settle", "to": "p1.settle", "label": "展开"},
+        {"from": "p1.map", "to": "p2.map", "label": "调试隔离", "dashed": true},
+        {"from": "p1.plan", "to": "p2.plan", "label": "调试隔离", "dashed": true},
+        {"from": "p1.fight", "to": "p2.fight", "label": "调试隔离", "dashed": true},
+        {"from": "p1.settle", "to": "p2.settle", "label": "调试隔离", "dashed": true},
+        {"from": "rule", "to": "p0", "label": "统一 ViewModel", "dashed": true}
+      ]
+    },
+    {
+      "name": "03-feishu-to-ui-map",
+      "direction": "right",
+      "title": "两张飞书数值表如何进入 UI｜来源、消费者与缺口",
+      "groups": [
+        {
+          "id": "v3",
+          "label": "FG 数值设计 V3 总表｜revision 325",
+          "kind": "source",
+          "direction": "down",
+          "nodes": [
+            {"id": "weight", "label": "重量段定义\n重量 · 区间 · 标准钓具拉力 · 段定位", "kind": "source"},
+            {"id": "fish", "label": "鱼种参考库 / 鱼篮\n物种身份 · 期望重量 · 投放关系", "kind": "source"},
+            {"id": "tackle", "label": "钓具/消耗/人物等级\n结构化配置入口", "kind": "source"},
+            {"id": "active", "label": "活跃型收益\n当前仅有骨架，数值未填充", "kind": "gap"}
+          ]
+        },
+        {
+          "id": "master",
+          "label": "数值设计总表｜revision 6833",
+          "kind": "source",
+          "direction": "down",
+          "nodes": [
+            {"id": "formula", "label": "公式汇总\n鱼耐力 · 鱼力 · 收线 · 转竿 · 移动 · 能量", "kind": "source"},
+            {"id": "fight", "label": "鱼搏力 / 角色 / 钓具\n档位 · 属性 · 资源 · 物理输入", "kind": "source"},
+            {"id": "quality", "label": "鱼品质\n不达标 · 达标 · 突出/电视 · 星级 · 超星", "kind": "source"},
+            {"id": "daily", "label": "活跃/鱼市/任务\n每日上限 · 经验追赶 · 奖励来源", "kind": "source"}
+          ]
+        },
+        {
+          "id": "adapter",
+          "label": "本地适配层｜带 revision 与来源状态",
+          "kind": "adapter",
+          "direction": "down",
+          "nodes": [
+            {"id": "snapshot", "label": "Source Snapshot\nbook · revision · sheet · range · raw field", "kind": "adapter"},
+            {"id": "viewmodel", "label": "Product ViewModel\n计划 · 搏鱼 HUD · 结算 · 任务", "kind": "adapter"},
+            {"id": "gaps", "label": "显式缺口\n统一张力 · 钩牢公式 · 鱼力单位 · 角色资源冲突", "kind": "gap"}
+          ]
+        },
+        {
+          "id": "ui",
+          "label": "玩家界面消费者",
+          "kind": "outcome",
+          "direction": "down",
+          "nodes": [
+            {"id": "map", "label": "钓场情报\n天气/地形/渔获来自生态运行数据", "kind": "screen"},
+            {"id": "plan", "label": "计划/钓具\n准入 · 重量段 · 钓组短板 · 成本", "kind": "screen"},
+            {"id": "fight", "label": "搏鱼 HUD\n只显示玩家可行动的风险与资源", "kind": "screen"},
+            {"id": "settle", "label": "结算/渔获记录\n品质揭晓 · 电视/星/超星分层", "kind": "screen"},
+            {"id": "daily", "label": "活跃/鱼市\n从外围入口进入，不打断搏鱼", "kind": "screen"}
+          ]
+        }
+      ],
+      "notes": [
+        {"id": "rule", "label": "两表均无答案\n只登记 source_gap，不重推正式数值", "kind": "constraint"}
+      ],
+      "edges": [
+        {"from": "v3.weight", "to": "adapter.snapshot", "label": "结构化锚点"},
+        {"from": "v3.fish", "to": "adapter.snapshot", "label": "物种/投放"},
+        {"from": "v3.tackle", "to": "adapter.snapshot", "label": "程序入口"},
+        {"from": "master.formula", "to": "adapter.snapshot", "label": "公式语义"},
+        {"from": "master.fight", "to": "adapter.snapshot", "label": "详细属性"},
+        {"from": "master.quality", "to": "adapter.snapshot", "label": "品质语义"},
+        {"from": "master.daily", "to": "adapter.snapshot", "label": "当前任务数值"},
+        {"from": "v3.active", "to": "adapter.gaps", "label": "尚未填充", "dashed": true},
+        {"from": "adapter.snapshot", "to": "adapter.viewmodel", "label": "裁剪/适配"},
+        {"from": "adapter.gaps", "to": "adapter.viewmodel", "label": "降级或探针", "dashed": true},
+        {"from": "adapter.viewmodel", "to": "ui.plan", "label": "计划事实"},
+        {"from": "adapter.viewmodel", "to": "ui.fight", "label": "风险投影"},
+        {"from": "adapter.viewmodel", "to": "ui.settle", "label": "品质/原因"},
+        {"from": "adapter.viewmodel", "to": "ui.daily", "label": "外围进度"},
+        {"from": "ui.map", "to": "adapter.viewmodel", "label": "生态/渔获证据", "dashed": true},
+        {"from": "rule", "to": "adapter.gaps", "label": "治理约束", "dashed": true}
+      ]
+    }
+  ]
+}

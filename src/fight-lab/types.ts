@@ -14,6 +14,15 @@ export interface FightLabState {
   mode: LabMode;
   paused: boolean;
   elapsedMs: number;
+  runtimeConfig: {
+    appliedSource: "seed-candidate" | "previous-active" | "active-release";
+    configRevision: string;
+    successDurationTargetSeconds: number | null;
+    failureDurationTargetSeconds: number | null;
+    burstForceMultiplier: number;
+    nearshoreTurnSeconds: number;
+    structurePressureMultiplier: number;
+  };
   configuration: {
     linePreset: LinePreset;
     rodPower: RodPower;
@@ -189,6 +198,7 @@ export interface FightLabTextState {
   mode: LabMode;
   paused: boolean;
   elapsedMs: number;
+  runtimeConfig: FightLabState["runtimeConfig"];
   configuration: FightLabState["configuration"];
   player: FightLabState["player"];
   controls: FightLabState["controls"];
