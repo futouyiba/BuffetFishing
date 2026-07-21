@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Bug, CheckCircle2, ChevronLeft, Maximize2, MoveHorizontal, Pause, Play, RotateCcw, TriangleAlert } from "lucide-react";
+import { Activity, BatteryMedium, Bug, CheckCircle2, ChevronLeft, CircleGauge, Link2, Maximize2, Minus, MoveHorizontal, Pause, Play, Plus, RotateCcw, TriangleAlert, Waves } from "lucide-react";
 import { applyV7RuntimeViewToFightLab, createFightLabState, serializeFightLabState, stepFightLab, type FightLabConfiguration } from "./createLabState";
 import { FightLabCanvas } from "./FightLabCanvas";
 import type { FightLabState } from "./types";
@@ -8,7 +8,7 @@ import { loadPendingFight, saveFightResult, type PendingFightSession } from "../
 const FIXED_STEP_SECONDS = 1 / 120;
 
 export function FightLab() {
-  const pendingFightRef = useRef<PendingFightSession | null>(loadPendingFight());
+  const pendingFightRef = useRef<PendingFightSession | null>(loadFightSessionForCurrentRun());
   const resultWrittenRef = useRef(false);
   const stateRef = useRef<FightLabState>(createSessionFightState(pendingFightRef.current));
   const renderRef = useRef<() => void>(() => undefined);
@@ -191,15 +191,30 @@ export function FightLab() {
     publish();
   };
 
+  const adjustDrag = (delta: number) => {
+    stateRef.current.reel.dragThreshold = Math.max(80, Math.min(450, stateRef.current.reel.dragThreshold + delta));
+    publish();
+  };
+
   return (
     <main className={`fight-lab-shell ${pendingFightRef.current ? "session-mode" : ""}`}>
       <header className="fight-lab-header">
         <div>
-          {pendingFightRef.current ? <span className="lab-session-lock">原子搏鱼会话 · 结果后返回原点位</span> : <a className="lab-back-link" href="#simulator"><ChevronLeft size={16} /> 返回成长模拟器</a>}
-          <p className="eyebrow">PHYSICS VERTICAL SLICE</p>
-          <h1>{pendingFightRef.current ? "搏鱼 · 未知目标" : "搏鱼实验室"}</h1>
-          <p>{pendingFightRef.current ? `${pendingFightRef.current.pointName}中鱼；根据方向与主风险控制张力，身份将在上岸后揭示。` : "先建立可观测、可重复的物理试验场，再逐步接入鱼线、鱼竿与搏鱼操作。"}</p>
-          {pendingFightRef.current?.strikeQuality && <span className={`lab-strike-feedback ${pendingFightRef.current.strikeQuality}`}>刺鱼反馈 · {strikeQualityLabel(pendingFightRef.current.strikeQuality)} · {pendingFightRef.current.strikeTimingMs ?? 0} ms</span>}
+          {pendingFightRef.current ? (
+            <>
+              <span className="lab-session-lock">BUFFET FISHING · 搏鱼记录</span>
+              <div className="fight-session-title"><span>{pendingFightRef.current.venueName ?? `第 ${pendingFightRef.current.venue} 水域`}</span><h1>{pendingFightRef.current.pointName}</h1></div>
+              <p>目标身份未知 · 保持有效张力，先处理当前唯一风险</p>
+              {pendingFightRef.current.strikeQuality && <span className={`lab-strike-feedback ${pendingFightRef.current.strikeQuality}`}>刺鱼 {strikeQualityLabel(pendingFightRef.current.strikeQuality)} · 初始钩牢 {Math.round(snapshot.fight.hookRetention * 100)}%</span>}
+            </>
+          ) : (
+            <>
+              <a className="lab-back-link" href="#simulator"><ChevronLeft size={16} /> 返回成长模拟器</a>
+              <p className="eyebrow">PHYSICS VERTICAL SLICE</p>
+              <h1>搏鱼实验室</h1>
+              <p>先建立可观测、可重复的物理试验场，再逐步接入鱼线、鱼竿与搏鱼操作。</p>
+            </>
+          )}
         </div>
         <div className="lab-header-actions">
           {!pendingFightRef.current && <button type="button" className="secondary-button compact" onClick={() => setMode(snapshot.mode === "debug" ? "game" : "debug")}><Bug size={15} /> {snapshot.mode === "debug" ? "关闭调试显示" : "打开调试显示"}</button>}
@@ -214,7 +229,7 @@ export function FightLab() {
           <div className="fight-stage-toolbar">
             <div>
               <span className={`lab-live-dot ${snapshot.paused ? "paused" : ""}`} />
-              {snapshot.paused ? "已暂停" : "实时运行"}
+              {snapshot.paused ? "已暂停" : pendingFightRef.current ? `搏鱼中 · ${(snapshot.elapsedMs / 1000).toFixed(1)} 秒` : "实时运行"}
             </div>
             <div className="lab-toolbar-actions">
               <button
@@ -243,25 +258,26 @@ export function FightLab() {
               [publish]
             )}
           />
-          <TensionGauge
+          {!pendingFightRef.current && <TensionGauge
             tension={snapshot.line.tension}
             loadRatio={snapshot.rod.loadRatio}
             maxTension={snapshot.rod.maxTension}
             tautness={snapshot.line.tautness}
-          />
-          <FishTelemetryCard
+          />}
+          {!pendingFightRef.current && <FishTelemetryCard
             fish={snapshot.fish}
             rodTipTension={snapshot.line.rodTipTension}
             fishEndpointTension={snapshot.line.fishEndpointTension}
-            sessionMode={Boolean(pendingFightRef.current)}
-          />
-          {snapshot.spatial.profile !== "foundation" && snapshot.spatial.primaryRisk !== "steady" && snapshot.fight.outcome === "active" && (
+            sessionMode={false}
+          />}
+          {snapshot.fight.outcome === "active" && (
             <section className={`fight-primary-risk risk-${snapshot.spatial.primaryRisk}`} role="status" aria-live="polite">
-              {snapshot.spatial.primaryRisk === "recover-window" ? <CheckCircle2 size={21} /> : snapshot.spatial.primaryRisk === "cover-threat" || snapshot.spatial.primaryRisk === "structure-friction" ? <MoveHorizontal size={21} /> : <TriangleAlert size={21} />}
+              {snapshot.spatial.primaryRisk === "recover-window" || snapshot.spatial.primaryRisk === "steady" ? <CheckCircle2 size={21} /> : snapshot.spatial.primaryRisk === "cover-threat" || snapshot.spatial.primaryRisk === "structure-friction" ? <MoveHorizontal size={21} /> : <TriangleAlert size={21} />}
               <div><strong>{snapshot.spatial.primaryLabel}</strong><span>{snapshot.spatial.primaryAction}</span></div>
               <small>{snapshot.spatial.secondaryTrend}</small>
             </section>
           )}
+          {pendingFightRef.current && snapshot.fight.outcome === "active" && <TacticalFightBand snapshot={snapshot} onAdjustDrag={adjustDrag} />}
           {snapshot.fight.outcome !== "active" && (
             <div className={`fight-result-overlay ${snapshot.fight.outcome}`}>
               <span>{outcomeLabel(snapshot.fight.outcome).eyebrow}</span>
@@ -277,7 +293,7 @@ export function FightLab() {
             </div>
           )}
           <div className="fight-stage-caption">
-            <span>橙色为 XPBD 鱼线节点，浅色为分段竿身采样点；金色鱼竿表示进入安全满弓。</span>
+            <span>{pendingFightRef.current ? "观察鱼线与风险趋势，优先执行中央动作提示。" : "橙色为 XPBD 鱼线节点，浅色为分段竿身采样点；金色鱼竿表示进入安全满弓。"}</span>
             <span>A/D 移动 · W/S 控竿 · 空格/左键收线 · 滚轮调泄力</span>
           </div>
         </div>
@@ -401,6 +417,22 @@ export function FightLab() {
   );
 }
 
+function loadFightSessionForCurrentRun(): PendingFightSession | null {
+  const pending = loadPendingFight();
+  if (pending || !import.meta.env.DEV || !new URLSearchParams(window.location.search).has("fightPreview")) return pending;
+  return {
+    fish: { weightKg: 3.6 } as PendingFightSession["fish"],
+    venue: 3,
+    venueName: "雾岭水库",
+    pointName: "北岸岩脊",
+    pointId: "__fight-preview__",
+    riskProfile: "w5-open",
+    strikeQuality: "firm",
+    strikeTimingMs: 186,
+    createdAt: Date.now()
+  };
+}
+
 function createSessionFightState(
   session: PendingFightSession | null,
   configuration: Partial<FightLabConfiguration> = {}
@@ -423,7 +455,9 @@ function createSessionFightState(
     state.fight.strikeQuality = session.strikeQuality;
     state.fight.strikeTimingMs = session.strikeTimingMs ?? 0;
     state.fight.slackGraceSeconds *= session.strikeQuality === "firm" ? 1.18 : session.strikeQuality === "shallow" ? 0.82 : 1;
+    state.fight.hookRetention = session.strikeQuality === "firm" ? 0.82 : session.strikeQuality === "shallow" ? 0.52 : 0.68;
   }
+  if (import.meta.env.DEV && session.pointId === "__fight-preview__") state.paused = true;
   return state;
 }
 
@@ -487,6 +521,55 @@ function FishTelemetryCard({
 
 function TelemetryDatum({ label, value }: { label: string; value: string }) {
   return <div><span>{label}</span><strong>{value}</strong></div>;
+}
+
+function TacticalFightBand({
+  snapshot,
+  onAdjustDrag
+}: {
+  snapshot: ReturnType<typeof serializeFightLabState>;
+  onAdjustDrag: (delta: number) => void;
+}) {
+  const tension = Math.max(0, Math.min(1, snapshot.rod.loadRatio));
+  const hook = Math.max(0, Math.min(1, snapshot.fight.hookRetention));
+  const stamina = Math.max(0, Math.min(1, snapshot.player.stamina / Math.max(1, snapshot.player.maxStamina)));
+  const line = Math.max(0, Math.min(1, snapshot.reel.lineRemainingMeters / Math.max(1, snapshot.reel.lineCapacityMeters)));
+  const hookTrend = snapshot.fight.hookRetentionTrend < -0.01 ? "下降" : snapshot.fight.hookRetentionTrend > 0.001 ? "恢复" : "稳定";
+  const tensionState = snapshot.line.tautness < 0.05 ? "松线" : tension >= 0.9 ? "危险" : tension >= 0.65 ? "偏高" : "可控";
+
+  return (
+    <section className="tactical-fight-band" aria-label="搏鱼战术状态">
+      <div className={`tactical-metric tension ${tensionState === "危险" ? "danger" : tensionState === "偏高" ? "warning" : ""}`}>
+        <div className="tactical-metric-heading"><CircleGauge size={18} /><span>张力</span><strong>{Math.round(tension * 100)}%</strong></div>
+        <div className="tactical-track tension-track"><i className="safe-zone" /><b style={{ left: `${Math.min(100, tension * 100)}%` }} /></div>
+        <small>{tensionState} · 有效区 36–72%</small>
+      </div>
+      <div className={`tactical-metric hook ${hookTrend === "下降" ? "warning" : ""}`}>
+        <div className="tactical-metric-heading"><Link2 size={18} /><span>钩牢</span><strong>{Math.round(hook * 100)}%</strong></div>
+        <div className="tactical-track"><i style={{ width: `${hook * 100}%` }} /></div>
+        <small>{hookTrend} · 独立于张力</small>
+      </div>
+      <div className={`tactical-metric stamina ${stamina < 0.28 ? "warning" : ""}`}>
+        <div className="tactical-metric-heading"><BatteryMedium size={18} /><span>STA</span><strong>{Math.round(stamina * 100)}</strong></div>
+        <div className="tactical-track"><i style={{ width: `${stamina * 100}%` }} /></div>
+        <small>{snapshot.player.exertionRate > 0 ? `消耗 ${snapshot.player.exertionRate.toFixed(1)}/s` : "正在恢复"}</small>
+      </div>
+      <div className="tactical-metric drag">
+        <div className="tactical-metric-heading"><Waves size={18} /><span>泄力</span><strong>{Math.round(snapshot.reel.dragThreshold)}</strong></div>
+        <div className="drag-stepper" aria-label="调整泄力">
+          <button type="button" title="降低泄力" onClick={() => onAdjustDrag(-10)}><Minus size={15} /></button>
+          <span>{snapshot.reel.isPayingOut ? `出线 ${snapshot.reel.payoutSpeed.toFixed(0)}` : "锁定中"}</span>
+          <button type="button" title="提高泄力" onClick={() => onAdjustDrag(10)}><Plus size={15} /></button>
+        </div>
+        <small>滚轮或按钮微调</small>
+      </div>
+      <div className={`tactical-metric line ${line < 0.2 ? "danger" : ""}`}>
+        <div className="tactical-metric-heading"><Activity size={18} /><span>剩余线量</span><strong>{snapshot.reel.lineRemainingMeters.toFixed(1)} m</strong></div>
+        <div className="tactical-track"><i style={{ width: `${line * 100}%` }} /></div>
+        <small>总容量 {snapshot.reel.lineCapacityMeters.toFixed(0)} m</small>
+      </div>
+    </section>
+  );
 }
 
 function formatDirection(x: number, y: number, degrees: number): string {
