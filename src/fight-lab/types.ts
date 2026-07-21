@@ -39,6 +39,10 @@ export interface FightLabState {
     turnTorque: number;
     baseTurnSpeed: number;
     backTurnMax: number;
+    stamina: number;
+    maxStamina: number;
+    exertionRate: number;
+    recoveryRate: number;
   };
   controls: {
     moveAxis: number;
@@ -141,6 +145,8 @@ export interface FightLabState {
     isPayingOut: boolean;
     relativeLoad: number;
     fatigueRate: number;
+    lineCapacityMeters: number;
+    lineRemainingMeters: number;
   };
   spatial: {
     profile: FightRiskProfile;
@@ -182,6 +188,8 @@ export interface FightLabState {
     landingHoldSeconds: number;
     strikeQuality: "shallow" | "normal" | "firm";
     strikeTimingMs: number;
+    hookRetention: number;
+    hookRetentionTrend: number;
   };
   performance: {
     fps: number;

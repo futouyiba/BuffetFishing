@@ -56,24 +56,26 @@ export function FightLabCanvas({ stateRef, onReady }: FightLabCanvasProps) {
 function drawScene(scene: Graphics, state: FightLabState) {
   scene.clear();
 
-  scene.rect(0, 0, LAB_WIDTH, 164).fill(0xcfe9e5);
-  scene.rect(0, 164, LAB_WIDTH, LAB_HEIGHT - 164).fill(0x176c79);
-  scene.rect(0, 164, 184, LAB_HEIGHT - 164).fill(0xc2aa79);
-  scene.rect(0, 164, 184, 12).fill(0x8aa56f);
-  scene.moveTo(184, 164).lineTo(LAB_WIDTH, 164).stroke({ color: 0xeaf8f4, width: 4, alpha: 0.9 });
+  if (state.mode === "debug") {
+    scene.rect(0, 0, LAB_WIDTH, 164).fill(0xcfe9e5);
+    scene.rect(0, 164, LAB_WIDTH, LAB_HEIGHT - 164).fill(0x176c79);
+    scene.rect(0, 164, 184, LAB_HEIGHT - 164).fill(0xc2aa79);
+    scene.rect(0, 164, 184, 12).fill(0x8aa56f);
+    scene.moveTo(184, 164).lineTo(LAB_WIDTH, 164).stroke({ color: 0xeaf8f4, width: 4, alpha: 0.9 });
 
-  for (let y = 220; y < LAB_HEIGHT; y += 64) {
-    scene.moveTo(184, y).lineTo(LAB_WIDTH, y).stroke({ color: 0x83c4c9, width: 1, alpha: 0.18 });
-  }
-  for (let x = 248; x < LAB_WIDTH; x += 80) {
-    scene.moveTo(x, 164).lineTo(x, LAB_HEIGHT).stroke({ color: 0x83c4c9, width: 1, alpha: 0.12 });
+    for (let y = 220; y < LAB_HEIGHT; y += 64) {
+      scene.moveTo(184, y).lineTo(LAB_WIDTH, y).stroke({ color: 0x83c4c9, width: 1, alpha: 0.18 });
+    }
+    for (let x = 248; x < LAB_WIDTH; x += 80) {
+      scene.moveTo(x, 164).lineTo(x, LAB_HEIGHT).stroke({ color: 0x83c4c9, width: 1, alpha: 0.12 });
+    }
   }
 
   if (state.spatial.profile === "w5-cover") drawStructure(scene, state);
-  drawRod(scene, state);
+  if (state.mode === "debug") drawRod(scene, state);
   drawLine(scene, state);
-  drawFish(scene, state);
-  drawPlayer(scene, state);
+  if (state.mode === "debug") drawFish(scene, state);
+  if (state.mode === "debug") drawPlayer(scene, state);
 
   if (state.mode === "debug") {
     drawDebugNodes(scene, state);

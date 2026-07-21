@@ -60,6 +60,33 @@ describe("XPBD fishing line", () => {
     expect(first.line.tension).toBe(second.line.tension);
   });
 
+  it("drains player STA under active control and tracks the remaining spool line", () => {
+    const state = createFightLabState();
+    const initialStamina = state.player.stamina;
+    const initialLine = state.reel.lineRemainingMeters;
+    state.controls.reeling = true;
+    state.controls.rodAxis = 1;
+
+    for (let index = 0; index < 120; index += 1) stepFightLab(state, 1 / 120);
+
+    expect(state.player.stamina).toBeLessThan(initialStamina);
+    expect(state.player.exertionRate).toBeGreaterThan(0);
+    expect(state.reel.lineRemainingMeters).toBeGreaterThan(initialLine);
+    expect(state.reel.lineRemainingMeters).toBeLessThanOrEqual(state.reel.lineCapacityMeters);
+  });
+
+  it("treats hook retention as a separate state that falls during slack", () => {
+    const state = createFightLabState();
+    state.elapsedMs = state.fight.openingGraceSeconds * 1000 + 1;
+    state.line.tension = 0;
+    const initialRetention = state.fight.hookRetention;
+
+    updateFightOutcome(state, 0.5);
+
+    expect(state.fight.hookRetention).toBeLessThan(initialRetention);
+    expect(state.fight.hookRetentionTrend).toBeLessThan(0);
+  });
+
   it("keeps the default opening stable long enough for the player to react", () => {
     const state = createFightLabState();
     for (let index = 0; index < 300; index += 1) {

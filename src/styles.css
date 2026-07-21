@@ -576,6 +576,299 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+/* Selected fight direction: tactical band + single recovery prompt. */
+.fight-lab-shell.session-mode {
+  --fight-ink: #21332f;
+  --fight-paper: #ede6d2;
+  --fight-paper-strong: #f5efdf;
+  --fight-orange: #cc6d2d;
+  --fight-green: #718b69;
+  --fight-gold: #c6a35b;
+  padding: 0;
+  color: var(--fight-ink);
+  background: var(--fight-paper) url("/assets/paper-texture.webp") center / 760px 760px repeat;
+  font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+}
+
+.fight-lab-shell.session-mode .fight-lab-header {
+  position: relative;
+  z-index: 8;
+  max-width: none;
+  min-height: 104px;
+  margin: 0;
+  padding: 13px clamp(18px, 3vw, 44px) 12px;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid rgba(44, 61, 53, .32);
+  border-radius: 0;
+  background: rgba(242, 236, 218, .97) url("/assets/paper-texture.webp") center / 760px 760px repeat;
+  box-shadow: 0 7px 24px rgba(18, 33, 30, .18);
+}
+
+.fight-lab-shell.session-mode .fight-lab-header::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 5px;
+  left: 0;
+  height: 1px;
+  background: rgba(44, 61, 53, .18);
+}
+
+.fight-lab-shell.session-mode .lab-session-lock {
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  color: #65736b;
+  background: transparent;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+
+.fight-session-title {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.fight-session-title > span {
+  color: var(--fight-orange);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fight-lab-shell.session-mode .fight-lab-header h1 {
+  margin: 0;
+  font-family: "Songti SC", "Noto Serif CJK SC", serif;
+  font-size: clamp(27px, 2.7vw, 39px);
+  font-weight: 800;
+  letter-spacing: .03em;
+}
+
+.fight-lab-shell.session-mode .fight-lab-header p:not(.eyebrow) {
+  margin-top: 3px;
+  color: #66746d;
+  font-size: 11px;
+}
+
+.fight-lab-shell.session-mode .lab-strike-feedback {
+  margin-top: 5px;
+  padding: 2px 7px;
+  border: 1px solid rgba(67, 91, 76, .28);
+  border-radius: 2px;
+  color: #52665b;
+  background: rgba(255, 255, 255, .3);
+  font-size: 9px;
+}
+
+.fight-lab-shell.session-mode .fight-lab-grid {
+  max-width: none;
+  gap: 0;
+}
+
+.fight-lab-shell.session-mode .fight-stage-card {
+  border: 0;
+  border-radius: 0;
+  background: #183d41;
+  box-shadow: none;
+}
+
+.fight-lab-shell.session-mode .fight-stage-toolbar {
+  position: absolute;
+  z-index: 7;
+  top: 14px;
+  right: 18px;
+  left: 18px;
+  padding: 0;
+  border: 0;
+  color: rgba(255, 250, 231, .88);
+  font-size: 10px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+  pointer-events: none;
+}
+
+.fight-lab-shell.session-mode .fight-stage-toolbar .lab-toolbar-actions {
+  pointer-events: auto;
+}
+
+.fight-lab-shell.session-mode .fight-stage-toolbar button {
+  border-color: rgba(255, 248, 223, .45);
+  color: #fff8df;
+  background: rgba(20, 38, 36, .58);
+  backdrop-filter: blur(5px);
+}
+
+.fight-lab-shell.session-mode .fight-canvas-host {
+  position: relative;
+  isolation: isolate;
+  height: calc(100vh - 180px);
+  min-height: 420px;
+  background: #163c41;
+}
+
+.fight-lab-shell.session-mode .fight-canvas-host::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  transform: scaleX(-1);
+  background: linear-gradient(rgba(17, 39, 40, .08), rgba(9, 30, 33, .2)), url("/assets/fight-reservoir-bg.png") center / cover no-repeat;
+}
+
+.fight-lab-shell.session-mode .fight-canvas-host canvas {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+
+.fight-lab-shell.session-mode .fight-primary-risk {
+  top: clamp(82px, 13vh, 138px);
+  width: min(470px, calc(100% - 44px));
+  min-width: 0;
+  padding: 13px 16px 12px;
+  gap: 4px 12px;
+  border-color: rgba(255, 232, 192, .65);
+  border-radius: 3px;
+  color: #fff7e8;
+  background: rgba(96, 54, 31, .88);
+  box-shadow: 0 12px 34px rgba(10, 24, 24, .35), inset 0 0 0 1px rgba(255, 255, 255, .07);
+}
+
+.fight-lab-shell.session-mode .fight-primary-risk strong {
+  font-family: "Songti SC", "Noto Serif CJK SC", serif;
+  font-size: 17px;
+  letter-spacing: .03em;
+}
+
+.fight-lab-shell.session-mode .fight-primary-risk span { font-size: 11px; }
+.fight-lab-shell.session-mode .fight-primary-risk small { font-size: 10px; }
+.fight-lab-shell.session-mode .fight-primary-risk.risk-steady {
+  border-color: rgba(210, 229, 201, .7);
+  background: rgba(42, 75, 62, .88);
+}
+
+.tactical-fight-band {
+  position: absolute;
+  z-index: 6;
+  right: clamp(14px, 2.4vw, 36px);
+  bottom: 48px;
+  left: clamp(14px, 2.4vw, 36px);
+  display: grid;
+  grid-template-columns: 1.25fr 1fr .9fr .9fr 1fr;
+  gap: 0;
+  border: 1px solid rgba(240, 227, 193, .56);
+  border-radius: 4px;
+  color: #f4ecd8;
+  background: rgba(23, 39, 38, .9);
+  box-shadow: 0 14px 38px rgba(5, 19, 20, .38);
+  backdrop-filter: blur(10px);
+}
+
+.tactical-metric {
+  min-width: 0;
+  padding: 12px 15px 11px;
+  border-right: 1px solid rgba(238, 224, 187, .22);
+}
+
+.tactical-metric:last-child { border-right: 0; }
+
+.tactical-metric-heading {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.tactical-metric-heading svg { color: #b7c9aa; }
+.tactical-metric-heading span { color: #c7cbbb; font-size: 10px; letter-spacing: .08em; }
+.tactical-metric-heading strong { color: #fff8e8; font-size: 15px; font-variant-numeric: tabular-nums; }
+
+.tactical-track {
+  position: relative;
+  overflow: hidden;
+  height: 7px;
+  margin: 8px 0 6px;
+  border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 1px;
+  background: rgba(255, 255, 255, .11);
+}
+
+.tactical-track > i {
+  display: block;
+  height: 100%;
+  background: #76936d;
+  transition: width 120ms linear;
+}
+
+.tactical-track.tension-track { overflow: visible; }
+.tactical-track.tension-track .safe-zone {
+  position: absolute;
+  left: 36%;
+  width: 36%;
+  background: rgba(119, 159, 105, .58);
+}
+.tactical-track.tension-track b {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 13px;
+  transform: translateX(-1px);
+  background: #f5e1a7;
+  box-shadow: 0 0 0 2px rgba(22, 37, 35, .62);
+}
+
+.tactical-metric small {
+  display: block;
+  overflow: hidden;
+  color: #aeb8aa;
+  font-size: 9px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tactical-metric.warning .tactical-track > i { background: #d4984c; }
+.tactical-metric.warning .tactical-metric-heading svg,
+.tactical-metric.warning .tactical-metric-heading strong { color: #f0bd6d; }
+.tactical-metric.danger .tactical-track > i { background: #d3644e; }
+.tactical-metric.danger .tactical-metric-heading svg,
+.tactical-metric.danger .tactical-metric-heading strong { color: #f08b72; }
+
+.drag-stepper {
+  display: grid;
+  grid-template-columns: 28px 1fr 28px;
+  gap: 4px;
+  align-items: center;
+  margin: 5px 0 4px;
+}
+
+.drag-stepper button {
+  display: grid;
+  width: 28px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(245, 235, 210, .28);
+  border-radius: 2px;
+  color: #f5ead3;
+  background: rgba(255, 255, 255, .06);
+}
+
+.drag-stepper button:hover { background: rgba(255, 255, 255, .14); }
+.drag-stepper span { color: #c9d1c2; font-size: 9px; text-align: center; }
+
+.fight-lab-shell.session-mode .fight-stage-caption {
+  min-height: 40px;
+  padding: 9px clamp(14px, 2.4vw, 36px);
+  border-color: rgba(40, 54, 49, .35);
+  color: #465850;
+  background: var(--fight-paper-strong) url("/assets/paper-texture.webp") center / 760px 760px repeat;
+  font-size: 10px;
+}
+
 .fight-debug-panel {
   padding: 16px;
 }

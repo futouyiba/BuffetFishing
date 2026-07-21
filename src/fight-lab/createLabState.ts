@@ -106,7 +106,11 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
       moveRetention: 1,
       turnTorque: 72,
       baseTurnSpeed: 48,
-      backTurnMax: 28
+      backTurnMax: 28,
+      stamina: 100,
+      maxStamina: 100,
+      exertionRate: 0,
+      recoveryRate: 4.5
     },
     controls: { moveAxis: 0, rodAxis: 0, reeling: false },
     rod: {
@@ -204,7 +208,9 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
       payoutSpeed: 0,
       isPayingOut: false,
       relativeLoad: 0,
-      fatigueRate: 0
+      fatigueRate: 0,
+      lineCapacityMeters: 96,
+      lineRemainingMeters: 96 - 525 / LINE_PIXELS_PER_METER
     },
     spatial: {
       profile: "foundation",
@@ -245,7 +251,9 @@ export function createFightLabState(configuration: Partial<FightLabConfiguration
       slackGraceSeconds: 1.35,
       landingHoldSeconds: 1.1,
       strikeQuality: "normal",
-      strikeTimingMs: 0
+      strikeTimingMs: 0,
+      hookRetention: 0.68,
+      hookRetentionTrend: 0
     },
     performance: {
       fps: 60,
@@ -323,6 +331,11 @@ export function updateFightOutcome(state: FightLabState, dtSeconds: number): voi
   if (finalRiskRate > 0) fight.slackSeconds += finalRiskRate * dtSeconds;
   else fight.slackSeconds = Math.max(0, fight.slackSeconds - dtSeconds * 1.2);
 
+  const overloadHookLoss = state.line.tension > Math.min(state.line.breakTension, state.rod.maxTension) * 0.86 ? 0.025 : 0;
+  const stableHookRecovery = finalRiskRate === 0 && state.line.tension >= state.line.minimumHookTension ? 0.006 : 0;
+  fight.hookRetentionTrend = stableHookRecovery - finalRiskRate * 0.18 - overloadHookLoss;
+  fight.hookRetention = clamp(fight.hookRetention + fight.hookRetentionTrend * dtSeconds, 0, 1);
+
   const closeEnoughToLand =
     state.fish.x <= 275 ||
     (state.fish.x <= 440 && state.line.endpointDistance <= 215);
@@ -337,7 +350,7 @@ export function updateFightOutcome(state: FightLabState, dtSeconds: number): voi
   if (state.spatial.frictionWear >= 1) fight.outcome = "line-broken";
   else if (fight.overTensionSeconds >= fight.breakGraceSeconds) fight.outcome = "line-broken";
   else if (fight.rodOverloadSeconds >= fight.rodBreakGraceSeconds) fight.outcome = "rod-broken";
-  else if (fight.slackSeconds >= fight.slackGraceSeconds) fight.outcome = "unhooked";
+  else if (fight.slackSeconds >= fight.slackGraceSeconds || fight.hookRetention <= 0) fight.outcome = "unhooked";
   else if (fight.landingProgress >= fight.landingHoldSeconds) fight.outcome = "landed";
 
   if (fight.outcome !== "active") {
@@ -359,11 +372,13 @@ export function updateFightOutcome(state: FightLabState, dtSeconds: number): voi
 function stepPlayerControls(state: FightLabState, dtSeconds: number): void {
   const player = state.player;
   const rod = state.rod;
+  const staminaRatio = player.stamina / Math.max(player.maxStamina, EPSILON);
+  const controlEfficiency = clamp(0.58 + staminaRatio * 0.42, 0.58, 1);
   const lineDirectionX = state.fish.x - player.x;
   const lineDirectionY = state.fish.y - player.y;
   const lineLength = Math.max(EPSILON, Math.hypot(lineDirectionX, lineDirectionY));
   const normalizedLineX = lineDirectionX / lineLength;
-  const desiredVelocityX = state.controls.moveAxis * player.baseMoveSpeed;
+  const desiredVelocityX = state.controls.moveAxis * player.baseMoveSpeed * controlEfficiency;
   const movingAway = desiredVelocityX * normalizedLineX < 0;
   player.moveRetention = movingAway ? clamp(1 - state.line.tension / Math.max(player.groundForce, EPSILON), 0, 1) : 1;
   player.x += desiredVelocityX * player.moveRetention * dtSeconds;
@@ -375,13 +390,13 @@ function stepPlayerControls(state: FightLabState, dtSeconds: number): void {
   if (state.controls.rodAxis > 0) {
     if (player.turnTorque >= rod.torqueResistance) {
       const retention = clamp((player.turnTorque - rod.torqueResistance) / player.turnTorque, 0, 1);
-      rod.turnSpeed = player.baseTurnSpeed * retention;
+      rod.turnSpeed = player.baseTurnSpeed * retention * controlEfficiency;
     } else {
       const back = clamp((rod.torqueResistance - player.turnTorque) / Math.max(rod.torqueResistance, EPSILON), 0, 1);
       rod.turnSpeed = -player.backTurnMax * back;
     }
   } else if (state.controls.rodAxis < 0) {
-    rod.turnSpeed = -player.baseTurnSpeed;
+    rod.turnSpeed = -player.baseTurnSpeed * controlEfficiency;
   } else {
     rod.turnSpeed = 0;
   }
@@ -397,6 +412,21 @@ function stepPlayerControls(state: FightLabState, dtSeconds: number): void {
   state.reel.isPayingOut = state.reel.payoutSpeed > 0.1;
   restLengthDelta += state.reel.payoutSpeed * dtSeconds;
   adjustXpbdLineRestLength(state, restLengthDelta);
+  state.reel.lineRemainingMeters = clamp(
+    state.reel.lineCapacityMeters - state.line.restLength / LINE_PIXELS_PER_METER,
+    0,
+    state.reel.lineCapacityMeters
+  );
+
+  const effort =
+    Math.abs(state.controls.moveAxis) * 0.4 +
+    Math.abs(state.controls.rodAxis) * (0.45 + rod.relativeLoad * 0.55) +
+    (state.controls.reeling ? 0.5 + state.reel.relativeLoad * 0.5 : 0);
+  player.exertionRate = effort > 0.05 ? 1.8 + effort * 2.2 : 0;
+  const staminaDelta = player.exertionRate > 0
+    ? -player.exertionRate * dtSeconds
+    : player.recoveryRate * dtSeconds;
+  player.stamina = clamp(player.stamina + staminaDelta, 0, player.maxStamina);
 }
 
 function updateReelTelemetry(state: FightLabState): void {
@@ -410,6 +440,7 @@ function updateReelTelemetry(state: FightLabState): void {
   reel.speedRetention =
     reel.resistance <= EPSILON ? 1 : clamp(reel.reelForce / reel.resistance - 1, 0, 1);
   reel.effectiveHandleSpeed = reel.baseHandleSpeed * reel.speedRetention;
+  reel.effectiveHandleSpeed *= clamp(0.58 + state.player.stamina / Math.max(state.player.maxStamina, EPSILON) * 0.42, 0.58, 1);
   reel.retrievePerTurnMeters = Math.PI * reel.spoolDiameterMeters * reel.gearRatio;
   reel.retrieveSpeed = reel.effectiveHandleSpeed * reel.retrievePerTurnMeters * LINE_PIXELS_PER_METER;
   reel.relativeLoad = clamp(reel.resistance / Math.max(reel.reelForce, EPSILON), 0, 3);
@@ -608,7 +639,7 @@ export function updatePrimaryRisk(state: FightLabState): void {
   };
 
   if (spatial.event === "jump") {
-    setRisk("jump-slack", "跃水甩头 · 松线正在迫近", "跟随鱼的角度并收紧余线", `钩牢风险 ${Math.round(state.fight.slackSeconds / state.fight.slackGraceSeconds * 100)}%`);
+    setRisk("jump-slack", "跃水甩头 · 松线正在迫近", "跟随鱼的角度并收紧余线", `钩牢 ${Math.round(state.fight.hookRetention * 100)}% · ${state.fight.hookRetentionTrend < 0 ? "下降" : "稳定"}`);
   } else if (spatial.structureContact) {
     const responding = state.controls.moveAxis < 0 || state.controls.rodAxis > 0;
     setRisk("structure-friction", "结构摩擦 · 钓线正在磨损", "横向移动离障，暂时牺牲回收", responding ? `离障 ${Math.round(spatial.structureEscapeProgress * 100)}%` : `磨损 ${Math.round(spatial.frictionWear * 100)}%`);
@@ -624,9 +655,9 @@ export function updatePrimaryRisk(state: FightLabState): void {
   } else if (state.fish.x < 440 && state.line.tension < state.line.minimumHookTension * 1.35) {
     setRisk("nearshore-slack", "近岸转向 · 余线增加", "保持跟随，不要在终点硬拉", `余线 ${Math.round(state.line.slackRatio * 100)}%`);
   } else if (state.line.tension < state.line.minimumHookTension && state.elapsedMs > state.fight.openingGraceSeconds * 1000) {
-    setRisk("slack", "张力下坠 · 钩牢正在下降", "收紧余线并跟随方向", `松线累计 ${state.fight.slackSeconds.toFixed(1)} s`);
+    setRisk("slack", "张力下坠 · 钩牢正在下降", "收紧余线并跟随方向", `钩牢 ${Math.round(state.fight.hookRetention * 100)}% · 松线 ${state.fight.slackSeconds.toFixed(1)} s`);
   } else {
-    setRisk("steady", "张力稳定", "根据鱼的方向稳定收线", "暂无迫近失败");
+    setRisk("steady", "张力稳定 · 继续保持", "根据鱼的方向稳定收线", state.fight.hookRetentionTrend > 0 ? "钩牢正在恢复" : "暂无迫近失败");
   }
 }
 
@@ -807,7 +838,11 @@ export function serializeFightLabState(state: FightLabState): FightLabTextState 
       ...state.player,
       x: round(state.player.x),
       y: round(state.player.y),
-      moveRetention: round(state.player.moveRetention)
+      moveRetention: round(state.player.moveRetention),
+      stamina: round(state.player.stamina),
+      maxStamina: round(state.player.maxStamina),
+      exertionRate: round(state.player.exertionRate),
+      recoveryRate: round(state.player.recoveryRate)
     },
     controls: { ...state.controls },
     rod: {
@@ -877,7 +912,9 @@ export function serializeFightLabState(state: FightLabState): FightLabTextState 
       retrieveSpeed: round(state.reel.retrieveSpeed),
       payoutSpeed: round(state.reel.payoutSpeed),
       relativeLoad: round(state.reel.relativeLoad),
-      fatigueRate: round(state.reel.fatigueRate)
+      fatigueRate: round(state.reel.fatigueRate),
+      lineCapacityMeters: round(state.reel.lineCapacityMeters),
+      lineRemainingMeters: round(state.reel.lineRemainingMeters)
     },
     spatial: {
       ...state.spatial,
@@ -901,7 +938,9 @@ export function serializeFightLabState(state: FightLabState): FightLabTextState 
       slackSeconds: round(state.fight.slackSeconds),
       unhookRiskRate: round(state.fight.unhookRiskRate),
       preventedUnhookRisk: round(state.fight.preventedUnhookRisk),
-      landingProgress: round(state.fight.landingProgress)
+      landingProgress: round(state.fight.landingProgress),
+      hookRetention: round(state.fight.hookRetention),
+      hookRetentionTrend: round(state.fight.hookRetentionTrend)
     },
     performance: {
       fps: round(state.performance.fps),
