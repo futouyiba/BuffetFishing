@@ -5,6 +5,7 @@ import {
   type V3SimulationProfile
 } from "../data/v3SimulationSnapshot";
 import {
+  getV3SourceStateCounts,
   runV3Simulation,
   type V3SimulationResultSnapshot
 } from "../domain/v3Simulation";
@@ -38,17 +39,24 @@ function downloadResult(result: V3SimulationResultSnapshot) {
 }
 
 export function V3SimulationLab() {
+  const sourceStateCounts = useMemo(() => getV3SourceStateCounts(V3_W5_SIMULATION_SNAPSHOT), []);
   const [profileId, setProfileId] = useState<V3SimulationProfile["id"]>(DEFAULT_OPTIONS.profileId);
   const [durationMinutes, setDurationMinutes] = useState(DEFAULT_OPTIONS.durationMinutes);
   const [seed, setSeed] = useState(DEFAULT_OPTIONS.seed);
   const [result, setResult] = useState(() => runV3Simulation(DEFAULT_OPTIONS));
+  const [formError, setFormError] = useState<string | null>(null);
   const profile = useMemo(
     () => V3_W5_SIMULATION_SNAPSHOT.profiles.find((item) => item.id === profileId)!,
     [profileId]
   );
 
   function handleRun() {
-    setResult(runV3Simulation({ profileId, durationMinutes, seed }));
+    try {
+      setResult(runV3Simulation({ profileId, durationMinutes, seed }));
+      setFormError(null);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "运行参数或来源状态无效");
+    }
   }
 
   useEffect(() => {
@@ -56,7 +64,14 @@ export function V3SimulationLab() {
       JSON.stringify({
         mode: "v3-simulation-lab",
         source: V3_W5_SIMULATION_SNAPSHOT.source,
+        sourceClasses: {
+          formalV3: "inactive",
+          calibrationFixture: "current",
+          seedFallback: "not-used",
+          blocked: sourceStateCounts.blocked
+        },
         scenario: V3_W5_SIMULATION_SNAPSHOT.scenario,
+        formError,
         blockedFields: V3_W5_SIMULATION_SNAPSHOT.blockedFields.map((field) => ({
           range: field.sourceRange,
           rawFieldName: field.rawFieldName,
@@ -67,7 +82,7 @@ export function V3SimulationLab() {
     return () => {
       delete window.render_game_to_text;
     };
-  }, [result]);
+  }, [formError, result, sourceStateCounts.blocked]);
 
   return (
     <main className="v3-lab-shell">
@@ -79,33 +94,44 @@ export function V3SimulationLab() {
         <div>
           <p className="v3-kicker">V3 · READ-ONLY SIMULATION PIPELINE</p>
           <h1>数值闭环实验台</h1>
-          <p>从 V3 来源快照运行确定性仿真，输出独立结果文件；正式母表保持只读。</p>
+          <p>使用 V3 候选值做确定性校准，输出独立结果文件；它不是正式运行配置。</p>
         </div>
         <div className="v3-source-badge">
           <Database size={18} />
           <span>
-            <strong>Revision {V3_W5_SIMULATION_SNAPSHOT.source.workbookRevision}</strong>
-            <small>{V3_W5_SIMULATION_SNAPSHOT.source.mode}</small>
+            <strong>校准 fixture</strong>
+            <small>V3 R{V3_W5_SIMULATION_SNAPSHOT.source.workbookRevision} · READ-ONLY</small>
           </span>
         </div>
       </header>
 
+      <section className="v3-calibration-notice">
+        <ShieldAlert size={18} />
+        <p>
+          <strong>CALIBRATION ONLY</strong>
+          Issue #16 仍在裁决来源；当前 {sourceStateCounts.validated} 个字段 validated、
+          {sourceStateCounts.active} 个字段 active。结果只能用于内部对比，不得冒充正式 V3 配置或回填依据。
+        </p>
+      </section>
+
       <section className="v3-status-strip" aria-label="来源状态">
-        <div>
-          <span>输入快照</span>
-          <strong>{V3_W5_SIMULATION_SNAPSHOT.snapshotId}</strong>
+        <div className="inactive">
+          <span>正式 V3</span>
+          <strong>
+            未激活 · {sourceStateCounts.validated} validated / {sourceStateCounts.active} active
+          </strong>
         </div>
-        <div>
-          <span>适配器</span>
-          <strong>{V3_W5_SIMULATION_SNAPSHOT.adapterVersion}</strong>
+        <div className="current">
+          <span>校准 fixture</span>
+          <strong>当前 · {V3_W5_SIMULATION_SNAPSHOT.snapshotId}</strong>
         </div>
-        <div>
-          <span>场景</span>
-          <strong>{V3_W5_SIMULATION_SNAPSHOT.scenario.label}</strong>
+        <div className="inactive">
+          <span>seed fallback</span>
+          <strong>未使用 · 禁止进入本结果</strong>
         </div>
         <div className="blocked">
-          <span>阻断字段</span>
-          <strong>{V3_W5_SIMULATION_SNAPSHOT.blockedFields.length} 项未参与计算</strong>
+          <span>blocked</span>
+          <strong>{sourceStateCounts.blocked} 项已隔离</strong>
         </div>
       </section>
 
@@ -130,6 +156,7 @@ export function V3SimulationLab() {
             <input
               min={1}
               max={1440}
+              step={1}
               type="number"
               value={durationMinutes}
               onChange={(event) => setDurationMinutes(Number(event.target.value))}
@@ -137,16 +164,26 @@ export function V3SimulationLab() {
           </label>
           <label>
             <span>随机种子</span>
-            <input type="number" value={seed} onChange={(event) => setSeed(Number(event.target.value))} />
+            <input
+              min={0}
+              max={0xffffffff}
+              step={1}
+              type="number"
+              value={seed}
+              onChange={(event) => setSeed(Number(event.target.value))}
+            />
           </label>
           <button className="v3-run-button" type="button" onClick={handleRun}>
             <Play size={17} fill="currentColor" />
-            运行并生成快照
+            运行校准并生成快照
           </button>
+          {formError && <p className="v3-form-error" role="alert">{formError}</p>}
 
           <div className="v3-input-ledger">
             <h3>当前配置</h3>
             <dl>
+              <div><dt>来源等级</dt><dd>candidate</dd></div>
+              <div><dt>运行策略</dt><dd>calibration-only</dd></div>
               <div><dt>刺鱼成功率</dt><dd>{formatNumber(profile.fields.strikeSuccessRate.value * 100, 0)}%</dd></div>
               <div><dt>搏鱼成功率</dt><dd>{formatNumber(profile.fields.fightSuccessRate.value * 100, 0)}%</dd></div>
               <div><dt>成功耗时</dt><dd>{profile.fields.successFightSeconds.value}s</dd></div>
@@ -161,10 +198,13 @@ export function V3SimulationLab() {
           <div className="v3-results-title">
             <div className="v3-section-heading">
               <span>02 · 结果</span>
-              <h2>{result.profile.strategy}运行快照</h2>
+              <h2>{result.profile.strategy}校准快照</h2>
             </div>
             <div>
-              <span className="v3-run-id">{result.runId}</span>
+              <span className="v3-run-id">
+                {result.runId}
+                <small>{result.inputFingerprint}</small>
+              </span>
               <button type="button" className="v3-export-button" onClick={() => downloadResult(result)}>
                 <Download size={15} />
                 导出 JSON

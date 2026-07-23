@@ -1,4 +1,16 @@
-export type V3ValueState = "verified_direct" | "verified_formula" | "conflict";
+export type V3ValueState =
+  | "candidate_direct"
+  | "candidate_formula"
+  | "validated_direct"
+  | "validated_formula"
+  | "active_direct"
+  | "active_formula"
+  | "conflict"
+  | "source_gap"
+  | "seed_fallback";
+export type V3InputClass = "formal-v3" | "calibration-fixture" | "seed-fallback" | "blocked";
+export type V3FormalStatus = "candidate" | "validated" | "active" | "blocked";
+export type V3ExecutionPolicy = "formal" | "calibration-only" | "blocked";
 export type V3PurificationStrategy = "低提纯" | "中提纯" | "高提纯";
 
 export interface V3SourceField<T> {
@@ -17,15 +29,14 @@ export interface V3SourceField<T> {
 }
 
 export interface V3BasketEntry {
-  fishCode: string;
-  referenceSpecies: string;
-  weight: number;
-  expectedWeightKg: number;
-  unitPricePerKg: number;
-  singleFishValue: number;
-  contribution: number;
-  recommendedMethod: string;
-  sourceRange: string;
+  fishCode: V3SourceField<string>;
+  referenceSpecies: V3SourceField<string>;
+  weight: V3SourceField<number>;
+  expectedWeightKg: V3SourceField<number>;
+  unitPricePerKg: V3SourceField<number>;
+  singleFishValue: V3SourceField<number>;
+  contribution: V3SourceField<number>;
+  recommendedMethod: V3SourceField<string>;
 }
 
 export interface V3SimulationProfile {
@@ -55,7 +66,7 @@ export interface V3SimulationProfile {
 
 export interface V3SimulationInputSnapshot {
   schema: "buffetfishing-v3-simulation-input";
-  adapterVersion: "0.1.0";
+  adapterVersion: "0.2.0";
   snapshotId: "v3-r325-w5-20260723";
   source: {
     book: "FG 数值设计 v3 总表";
@@ -64,6 +75,13 @@ export interface V3SimulationInputSnapshot {
     sheetCount: 33;
     readAt: string;
     mode: "read-only";
+    inputClass: V3InputClass;
+    formalStatus: V3FormalStatus;
+    executionPolicy: V3ExecutionPolicy;
+    dependencyIssue: {
+      number: 16;
+      status: "open";
+    };
   };
   scenario: {
     weightSegment: 5;
@@ -75,7 +93,7 @@ export interface V3SimulationInputSnapshot {
 }
 
 const WORKBOOK_URL = "https://pisn3u3ony2.feishu.cn/sheets/F62ds6uN4hB9wGt7WoRcHAlrn5b";
-const READ_AT = "2026-07-23T12:00:00+08:00";
+const READ_AT = "2026-07-23T12:50:00+08:00";
 
 function field<T>(
   value: T,
@@ -84,8 +102,8 @@ function field<T>(
   sourceRange: string,
   rawFieldName: string,
   rawValue: string | number,
-  rawFormula?: string,
-  valueState: V3ValueState = rawFormula ? "verified_formula" : "verified_direct"
+  valueState: V3ValueState,
+  rawFormula?: string
 ): V3SourceField<T> {
   return {
     value,
@@ -130,10 +148,10 @@ function profile(
     basketName,
     basketId,
     fields: {
-      expectedWeightKg: field(2.4, "主控锚点", "4eBhao", `B${mainRow}`, "鱼期望重量/kg", 2.4, "='重量段定义'!B6"),
-      castWasteSeconds: field(4, "单位时间条数计算", "3WTwRy", `F${timeRow}`, "抛竿结算浪费/s", 4),
-      waitSeconds: field(2, "单位时间条数计算", "3WTwRy", `G${timeRow}`, "等口中鱼时间/s", 2, `=ROUND(MAX(2,MIN(18,2+B${timeRow}*0.04)),0)`),
-      strikeSeconds: field(2, "单位时间条数计算", "3WTwRy", `H${timeRow}`, "刺鱼阶段时间/s", 2),
+      expectedWeightKg: field(2.4, "主控锚点", "4eBhao", `B${mainRow}`, "鱼期望重量/kg", 2.4, "candidate_formula", "='重量段定义'!B6"),
+      castWasteSeconds: field(4, "单位时间条数计算", "3WTwRy", `F${timeRow}`, "抛竿结算浪费/s", 4, "candidate_direct"),
+      waitSeconds: field(2, "单位时间条数计算", "3WTwRy", `G${timeRow}`, "等口中鱼时间/s", 2, "candidate_formula", `=ROUND(MAX(2,MIN(18,2+B${timeRow}*0.04)),0)`),
+      strikeSeconds: field(2, "单位时间条数计算", "3WTwRy", `H${timeRow}`, "刺鱼阶段时间/s", 2, "candidate_direct"),
       strikeSuccessRate: field(
         values.strikeSuccessRate,
         "单位时间条数计算",
@@ -141,6 +159,7 @@ function profile(
         `I${timeRow}`,
         "刺鱼成功率",
         values.strikeSuccessRate,
+        "candidate_formula",
         `=IF(C${timeRow}="低提纯",0.97,IF(C${timeRow}="中提纯",0.95,0.93))`
       ),
       fightSuccessRate: field(
@@ -150,10 +169,11 @@ function profile(
         `J${timeRow}`,
         "搏鱼成功率",
         values.fightSuccessRate,
+        "candidate_formula",
         `=IF(C${timeRow}="低提纯",0.98,IF(C${timeRow}="中提纯",0.95,0.9))`
       ),
-      successFightSeconds: field(42, "单位时间条数计算", "3WTwRy", `K${timeRow}`, "成功搏鱼耗时/s", 42, `='主控锚点'!E${mainRow}`),
-      failureSeconds: field(25, "单位时间条数计算", "3WTwRy", `L${timeRow}`, "失败耗时/s", 25, `=ROUND(K${timeRow}*0.6,0)`),
+      successFightSeconds: field(42, "单位时间条数计算", "3WTwRy", `K${timeRow}`, "成功搏鱼耗时/s", 42, "candidate_formula", `='主控锚点'!E${mainRow}`),
+      failureSeconds: field(25, "单位时间条数计算", "3WTwRy", `L${timeRow}`, "失败耗时/s", 25, "candidate_formula", `=ROUND(K${timeRow}*0.6,0)`),
       targetFishPerHour: field(
         values.targetFishPerHour,
         "主控锚点",
@@ -161,6 +181,7 @@ function profile(
         `F${mainRow}`,
         "单位时间条数/小时",
         values.targetFishPerHour,
+        "candidate_formula",
         `='单位时间条数计算'!P${timeRow}`
       ),
       targetSingleFishValue: field(
@@ -170,6 +191,7 @@ function profile(
         `J${mainRow}`,
         "单条鱼期望价值",
         values.targetSingleFishValue,
+        "candidate_formula",
         `=ROUND(B${mainRow}*I${mainRow},0)`
       ),
       targetGrossPerHour: field(
@@ -179,6 +201,7 @@ function profile(
         `D${repeatRow}`,
         "循环收益速度/小时",
         values.targetGrossPerHour,
+        "candidate_formula",
         `='主控锚点'!K${mainRow}`
       ),
       targetRtp: field(
@@ -188,6 +211,7 @@ function profile(
         `E${repeatRow}`,
         "循环期目标RTP",
         values.targetRtp,
+        "candidate_formula",
         `='主控锚点'!L${mainRow}`
       ),
       expectedConsumptionPerHour: field(
@@ -197,6 +221,7 @@ function profile(
         `M${mainRow}`,
         "期望消耗速度/小时",
         values.expectedConsumptionPerHour,
+        "candidate_formula",
         `=ROUND(K${mainRow}/L${mainRow},0)`
       ),
       actualConsumptionPerHour: field(
@@ -206,6 +231,7 @@ function profile(
         `K${mainRow}`,
         "实际消耗速度/小时",
         values.actualConsumptionPerHour,
+        "candidate_formula",
         `=ROUND(SUM(F${mainRow}:J${mainRow}),0)`
       ),
       taskSupplement: field(
@@ -215,6 +241,7 @@ function profile(
         `P${mainRow}`,
         "阶段任务补充",
         values.taskSupplement,
+        "candidate_formula",
         `=ROUND(MAX(N${mainRow}-M${mainRow},0)*O${mainRow},0)`
       )
     },
@@ -233,21 +260,20 @@ function basketEntry(
   recommendedMethod: string
 ): V3BasketEntry {
   return {
-    fishCode,
-    referenceSpecies,
-    weight,
-    expectedWeightKg: 2.4,
-    unitPricePerKg,
-    singleFishValue,
-    contribution,
-    recommendedMethod,
-    sourceRange: `鱼篮明细!A${sourceRow}:N${sourceRow}`
+    fishCode: field(fishCode, "鱼篮明细", "27QZ68", `F${sourceRow}`, "鱼种代号", fishCode, "candidate_direct"),
+    referenceSpecies: field(referenceSpecies, "鱼篮明细", "27QZ68", `G${sourceRow}`, "参考鱼种", referenceSpecies, "candidate_direct"),
+    weight: field(weight, "鱼篮明细", "27QZ68", `H${sourceRow}`, "权重", weight, "candidate_direct"),
+    expectedWeightKg: field(2.4, "鱼篮明细", "27QZ68", `I${sourceRow}`, "期望重量/kg", 2.4, "candidate_direct"),
+    unitPricePerKg: field(unitPricePerKg, "鱼篮明细", "27QZ68", `J${sourceRow}`, "内部参考单价/kg", unitPricePerKg, "candidate_direct"),
+    singleFishValue: field(singleFishValue, "鱼篮明细", "27QZ68", `K${sourceRow}`, "单条价值", singleFishValue, "candidate_formula", `=I${sourceRow}*J${sourceRow}`),
+    contribution: field(contribution, "鱼篮明细", "27QZ68", `L${sourceRow}`, "收益贡献", contribution, "candidate_formula", `=K${sourceRow}*H${sourceRow}`),
+    recommendedMethod: field(recommendedMethod, "鱼篮明细", "27QZ68", `M${sourceRow}`, "推荐钓法", recommendedMethod, "candidate_direct")
   };
 }
 
 export const V3_W5_SIMULATION_SNAPSHOT: V3SimulationInputSnapshot = {
   schema: "buffetfishing-v3-simulation-input",
-  adapterVersion: "0.1.0",
+  adapterVersion: "0.2.0",
   snapshotId: "v3-r325-w5-20260723",
   source: {
     book: "FG 数值设计 v3 总表",
@@ -255,7 +281,14 @@ export const V3_W5_SIMULATION_SNAPSHOT: V3SimulationInputSnapshot = {
     workbookRevision: 325,
     sheetCount: 33,
     readAt: READ_AT,
-    mode: "read-only"
+    mode: "read-only",
+    inputClass: "calibration-fixture",
+    formalStatus: "candidate",
+    executionPolicy: "calibration-only",
+    dependencyIssue: {
+      number: 16,
+      status: "open"
+    }
   },
   scenario: {
     weightSegment: 5,
@@ -319,11 +352,12 @@ export const V3_W5_SIMULATION_SNAPSHOT: V3SimulationInputSnapshot = {
       "D15:D17",
       "钓具标准拉力/kgf",
       1.25,
-      "='重量段定义'!E6",
-      "conflict"
+      "conflict",
+      "='重量段定义'!E6"
     )
   ],
   warnings: [
+    "Issue #16 尚未完成，当前 W5 输入仅为 calibration fixture；0 个字段已 validated/active，不得作为正式 V3 运行配置。",
     "主控锚点 D15:D17 的列名为 kgf，但公式读取重量段定义 E6 的倍率；本适配器禁止把它用于拉力或胜负计算。",
     "W05-中间篮明细的加权单鱼价值为 1,686，而主控锚点 J16 为 1,680；仿真保留明细分布，并单独展示与主控目标的偏差。",
     "实际消耗包含 V3 当前维修与体力公式结果；本期只做账本投影，不把结果写回资产或正式母表。"

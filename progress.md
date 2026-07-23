@@ -389,3 +389,12 @@ Active continuation objective: 设计并开发整合中鱼、关卡、门票、�
 - 新增 `/#v3-lab` 数值闭环实验台，展示来源 revision、只读状态、阻断字段、输入参数、运行账本和目标偏差，并可导出独立 JSON。
 - 新增 `docs/V3只读仿真与结果快照合同-v0.1.md`。本期不向 V3、玩家资产或正式数据库写入；下一阶段是在线只读适配器和带幂等、审批、回执的独立结果表写入。
 - 全量 140 项自动化测试、TypeScript 与生产构建通过；标准网页游戏客户端完成运行按钮、`render_game_to_text`、桌面截图和控制台检查，390px 手机端无横向溢出或控制台错误。构建只保留既有主包超过 500 kB 提示。
+
+### PR #23 阻断审查修复
+
+- W5 输入不再由“有值/有公式”自动升级为 verified；适配器升级到 0.2.0，并明确冻结为 `calibration-fixture / candidate / calibration-only / 0 validated / 0 active`。正式 V3、校准 fixture、seed fallback 和 blocked 四种状态在页面与 `render_game_to_text` 中分开展示。
+- 鱼篮 F–M 的鱼种代号、参考鱼种、权重、期望重量、单价、单条价值、收益贡献和推荐钓法全部改为逐字段 provenance，保存 V3 revision 325、sheet `27QZ68`、单元格、原值/公式、状态和读取时间。
+- `v3-attempt-loop-0.2.0` 在进入循环前校验输入分类、运行策略和全部 profile/鱼篮消费字段；`conflict`、`source_gap`、seed fallback、非有限数、非法概率、负权重和无进度耗时均 fail closed。
+- 输入快照使用规范化完整内容生成 64 位 `inputFingerprint`，`runId` 绑定该指纹与运行参数；相同 snapshotId 下修改成功耗时会同时改变结果、输入指纹和 runId。
+- 时长和种子要求有限整数并限制在 1–1440 分钟、0–4294967295。页面会显示明确错误并保留上一份有效结果，非法数据不再导出为 `null`。
+- `npm test` 146/146、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过；构建只保留既有大包提示。标准网页游戏客户端和完整浏览器回放通过：1280 桌面与 390 手机无控制台错误，手机 `scrollWidth = clientWidth = 390`；非法时长被拒绝后可恢复，结果 JSON 下载成功且不含 `null/NaN/Infinity`。证据位于 `output/web-game/v3-simulation-review-fixes/`。
