@@ -39,6 +39,23 @@ interface CastInputSurfaceProps {
   onRetrieveGear(deltaY: number): void;
 }
 
+const INTERACTIVE_CONTROL_SELECTOR = [
+  "button",
+  "input",
+  "label",
+  "select",
+  "textarea",
+  "a[href]",
+  "[role='button']",
+  "[role='checkbox']",
+  "[role='switch']",
+  "[contenteditable='true']"
+].join(",");
+
+function isInteractiveControl(target: EventTarget | null) {
+  return target instanceof Element && target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null;
+}
+
 export function CastInputSurface({ active, children, onReel, onRetrieveGear }: CastInputSurfaceProps) {
   return (
     <div
@@ -46,11 +63,11 @@ export function CastInputSurface({ active, children, onReel, onRetrieveGear }: C
       aria-label="钓点抛投水面"
       onMouseDown={(event) => {
         if (!active || event.button !== 0) return;
-        if (event.target instanceof HTMLElement && event.target.closest("button")) return;
+        if (isInteractiveControl(event.target)) return;
         onReel();
       }}
       onWheel={(event) => {
-        if (active) onRetrieveGear(event.deltaY);
+        if (active && !isInteractiveControl(event.target)) onRetrieveGear(event.deltaY);
       }}
     >
       {children}

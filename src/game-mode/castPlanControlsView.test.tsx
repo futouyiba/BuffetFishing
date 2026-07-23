@@ -23,6 +23,10 @@ describe("cast plan UI interactions", () => {
       <CastInputSurface active onReel={onReel} onRetrieveGear={onRetrieveGear}>
         <span>水面</span>
         <button type="button">地图按钮</button>
+        <label>
+          <span>遮蔽物</span>
+          <input type="checkbox" aria-label="显示遮蔽物" />
+        </label>
       </CastInputSurface>
     );
 
@@ -30,9 +34,13 @@ describe("cast plan UI interactions", () => {
     fireEvent.mouseDown(surface, { button: 0 });
     fireEvent.wheel(surface, { deltaY: -100 });
     fireEvent.mouseDown(screen.getByRole("button", { name: "地图按钮" }), { button: 0 });
+    fireEvent.mouseDown(screen.getByText("遮蔽物"), { button: 0 });
+    fireEvent.mouseDown(screen.getByRole("checkbox", { name: "显示遮蔽物" }), { button: 0 });
+    fireEvent.wheel(screen.getByText("遮蔽物"), { deltaY: 100 });
 
     expect(onReel).toHaveBeenCalledTimes(1);
     expect(onRetrieveGear).toHaveBeenCalledWith(-100);
+    expect(onRetrieveGear).toHaveBeenCalledTimes(1);
 
     rerender(
       <CastInputSurface active={false} onReel={onReel} onRetrieveGear={onRetrieveGear}>
