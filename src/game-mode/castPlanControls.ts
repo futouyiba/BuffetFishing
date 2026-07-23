@@ -98,9 +98,13 @@ export function restoreAutomatedPresentation(state: ManualPresentationState): Ma
 }
 
 export function isCastPlanNavigationLocked(key: string, isW5Candidate: boolean, phase: CastPlanPhase): boolean {
-  if (phase === "planning") return false;
+  if (!isCastPlanFrozen(phase)) return false;
   if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(key)) return true;
   return isW5Candidate && key.toLowerCase() === "a";
+}
+
+export function isCastPlanFrozen(phase: CastPlanPhase): boolean {
+  return phase !== "planning";
 }
 
 function clampCoverage(value: number): number {

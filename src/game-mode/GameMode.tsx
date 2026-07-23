@@ -81,6 +81,7 @@ import {
   beginManualPresentation,
   DEPTH_BANDS,
   freezeCastPlan,
+  isCastPlanFrozen,
   isCastPlanNavigationLocked,
   recommendedDepthBand,
   resolveCastPlanIdentity,
@@ -639,7 +640,7 @@ export function GameMode() {
     ? activeRoute.id === "open-lure" ? "三小一大" : activeRoute.id === "cover-attack" ? "短抽慢收" : "缓收停顿"
     : player?.activeStrategy === "猛攻" ? "短抽慢收" : player?.activeStrategy === "跑刀" ? "匀收快搜" : "三小一大";
   const castIsLive = phase === "waiting" || phase === "presenting";
-  const castPlanIsFrozen = phase !== "planning";
+  const castPlanIsFrozen = isCastPlanFrozen(phase);
   const targetDepth = castPlanIsFrozen && frozenCastPlan ? frozenCastPlan.targetDepth : selectedDepthBand.label;
   const displayedControlTechnique = castPlanIsFrozen && frozenCastPlan ? frozenCastPlan.controlTechnique : controlTechnique;
   const automaticCoverage = phase === "waiting" ? 54 : w5Presentation.coverage;
@@ -1084,7 +1085,7 @@ export function GameMode() {
           return;
         }
         if (fishBookOpen) setFishBookOpen(false);
-        else if (journeyStage === "spot") setJourneyStage("browse");
+        else if (journeyStage === "spot" && !castPlanIsFrozen) setJourneyStage("browse");
       }
       if (
         journeyStage === "browse" &&
@@ -1161,6 +1162,10 @@ export function GameMode() {
   }
 
   function changePrimaryPage(nextPage: PrimaryPage) {
+    if (castPlanIsFrozen) {
+      setNotice("本竿方案已冻结；请先完成、收回或暂停本竿。");
+      return;
+    }
     setPrimaryPage(nextPage);
     setContextPanel(null);
     setNotice(null);
@@ -1170,6 +1175,7 @@ export function GameMode() {
 
   function changeVenue(nextVenue: number) {
     const nextProfile = VENUES[nextVenue - 1];
+    clearPendingCastTimers();
     setVenue(nextVenue);
     setJourneyStage("browse");
     setPhase("planning");
@@ -1184,6 +1190,12 @@ export function GameMode() {
       }
       return next;
     });
+  }
+
+  function clearPendingCastTimers() {
+    if (waitingTimerRef.current !== null) window.clearTimeout(waitingTimerRef.current);
+    waitingTimerRef.current = null;
+    clearPresentationTimers();
   }
 
   function enterVenue() {
@@ -1806,7 +1818,7 @@ export function GameMode() {
         <section className={`venue-intelligence ${journeyStage === "spot" ? "spot-mode" : ""}`}>
           <div className="venue-context">
             <div className="context-title">
-              {journeyStage === "spot" && <button type="button" onClick={() => setJourneyStage("browse")} aria-label="返回钓场概览"><ArrowLeft size={17} /></button>}
+              {journeyStage === "spot" && <button type="button" onClick={() => setJourneyStage("browse")} aria-label="返回钓场概览" disabled={castPlanIsFrozen}><ArrowLeft size={17} /></button>}
               <div>
                 <p>{journeyStage === "browse" ? "VENUE INTELLIGENCE" : "SPOT SELECTION"}</p>
                 <h2>{venueProfile.name}</h2>
@@ -1830,7 +1842,7 @@ export function GameMode() {
                 </div>
                 <span>本点连续试验</span>
                 <small>保持当前点</small>
-                <button type="button" onClick={() => setJourneyStage("browse")}><ArrowLeft size={14} />更换钓场或钓点</button>
+                <button type="button" onClick={() => setJourneyStage("browse")} disabled={castPlanIsFrozen}><ArrowLeft size={14} />更换钓场或钓点</button>
               </aside>
             )}
 

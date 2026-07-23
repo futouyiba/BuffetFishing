@@ -5,6 +5,7 @@ import {
   beginManualPresentation,
   DEPTH_BANDS,
   freezeCastPlan,
+  isCastPlanFrozen,
   isCastPlanNavigationLocked,
   recommendedDepthBand,
   resolveCastPlanIdentity,
@@ -73,6 +74,7 @@ describe("cast plan interaction contract", () => {
 
   it("locks hotspot and W5 route keyboard navigation through every frozen post-cast phase", () => {
     for (const phase of ["waiting", "presenting", "hooked", "refused"] as const) {
+      expect(isCastPlanFrozen(phase)).toBe(true);
       for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
         expect(isCastPlanNavigationLocked(key, false, phase)).toBe(true);
       }
@@ -82,5 +84,6 @@ describe("cast plan interaction contract", () => {
     expect(isCastPlanNavigationLocked("a", false, "hooked")).toBe(false);
     expect(isCastPlanNavigationLocked("Enter", true, "hooked")).toBe(false);
     expect(isCastPlanNavigationLocked("ArrowRight", true, "planning")).toBe(false);
+    expect(isCastPlanFrozen("planning")).toBe(false);
   });
 });
