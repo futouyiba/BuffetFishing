@@ -5,6 +5,7 @@ import {
   beginManualPresentation,
   DEPTH_BANDS,
   freezeCastPlan,
+  isCastPlanNavigationLocked,
   recommendedDepthBand,
   restoreAutomatedPresentation
 } from "./castPlanControls";
@@ -58,5 +59,16 @@ describe("cast plan interaction contract", () => {
     expect(restored.coverage).toBe(manual.coverage);
     expect(restored.retrieveGear).toBe(manual.retrieveGear);
     expect(restored.reelActions).toBe(manual.reelActions);
+  });
+
+  it("locks hotspot and W5 route keyboard navigation while a frozen cast is live", () => {
+    for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
+      expect(isCastPlanNavigationLocked(key, false, true)).toBe(true);
+    }
+    expect(isCastPlanNavigationLocked("a", true, true)).toBe(true);
+    expect(isCastPlanNavigationLocked("A", true, true)).toBe(true);
+    expect(isCastPlanNavigationLocked("a", false, true)).toBe(false);
+    expect(isCastPlanNavigationLocked("Enter", true, true)).toBe(false);
+    expect(isCastPlanNavigationLocked("ArrowRight", true, false)).toBe(false);
   });
 });

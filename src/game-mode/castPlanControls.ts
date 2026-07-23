@@ -84,6 +84,12 @@ export function restoreAutomatedPresentation(state: ManualPresentationState): Ma
   };
 }
 
+export function isCastPlanNavigationLocked(key: string, isW5Candidate: boolean, castIsLive: boolean): boolean {
+  if (!castIsLive) return false;
+  if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(key)) return true;
+  return isW5Candidate && key.toLowerCase() === "a";
+}
+
 function clampCoverage(value: number): number {
   return Math.min(100, Math.max(0, Math.round(value)));
 }

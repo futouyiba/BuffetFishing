@@ -81,6 +81,7 @@ import {
   beginManualPresentation,
   DEPTH_BANDS,
   freezeCastPlan,
+  isCastPlanNavigationLocked,
   recommendedDepthBand,
   restoreAutomatedPresentation,
   type DepthBandId,
@@ -1094,6 +1095,10 @@ export function GameMode() {
         return;
       }
       if (journeyStage !== "spot") return;
+      if (isCastPlanNavigationLocked(event.key, isW5Candidate, castIsLive)) {
+        event.preventDefault();
+        return;
+      }
       if (isW5Candidate && event.key.toLowerCase() === "a") {
         event.preventDefault();
         const routeIndex = W5_ROUTES.findIndex((route) => route.id === activeRoute.id);
