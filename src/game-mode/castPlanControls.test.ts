@@ -7,6 +7,7 @@ import {
   freezeCastPlan,
   isCastPlanNavigationLocked,
   recommendedDepthBand,
+  resolveCastPlanIdentity,
   restoreAutomatedPresentation
 } from "./castPlanControls";
 
@@ -38,6 +39,15 @@ describe("cast plan interaction contract", () => {
       path: "当前落点直线回收"
     });
     expect(Object.isFrozen(frozen)).toBe(true);
+    expect(resolveCastPlanIdentity(frozen, {
+      pointId: "changed-point",
+      pointName: "已改变点位",
+      routeId: "cover-attack"
+    })).toEqual({
+      pointId: "windward-inlet",
+      pointName: "迎风浅滩",
+      routeId: "open-lure"
+    });
   });
 
   it("turns left-button reeling and wheel input into visible manual state without resetting coverage", () => {
@@ -61,14 +71,16 @@ describe("cast plan interaction contract", () => {
     expect(restored.reelActions).toBe(manual.reelActions);
   });
 
-  it("locks hotspot and W5 route keyboard navigation while a frozen cast is live", () => {
-    for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
-      expect(isCastPlanNavigationLocked(key, false, true)).toBe(true);
+  it("locks hotspot and W5 route keyboard navigation through every frozen post-cast phase", () => {
+    for (const phase of ["waiting", "presenting", "hooked", "refused"] as const) {
+      for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
+        expect(isCastPlanNavigationLocked(key, false, phase)).toBe(true);
+      }
+      expect(isCastPlanNavigationLocked("a", true, phase)).toBe(true);
+      expect(isCastPlanNavigationLocked("A", true, phase)).toBe(true);
     }
-    expect(isCastPlanNavigationLocked("a", true, true)).toBe(true);
-    expect(isCastPlanNavigationLocked("A", true, true)).toBe(true);
-    expect(isCastPlanNavigationLocked("a", false, true)).toBe(false);
-    expect(isCastPlanNavigationLocked("Enter", true, true)).toBe(false);
-    expect(isCastPlanNavigationLocked("ArrowRight", true, false)).toBe(false);
+    expect(isCastPlanNavigationLocked("a", false, "hooked")).toBe(false);
+    expect(isCastPlanNavigationLocked("Enter", true, "hooked")).toBe(false);
+    expect(isCastPlanNavigationLocked("ArrowRight", true, "planning")).toBe(false);
   });
 });

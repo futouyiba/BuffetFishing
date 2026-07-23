@@ -1,7 +1,8 @@
-import type { WaterLayer } from "../domain/types";
+import type { VenueRouteId, WaterLayer } from "../domain/types";
 
 export type DepthBandId = "surface" | "mid" | "bottom";
 export type CastControlMode = "auto" | "manual";
+export type CastPlanPhase = "planning" | "waiting" | "presenting" | "hooked" | "refused";
 
 export interface DepthBand {
   id: DepthBandId;
@@ -15,8 +16,14 @@ export interface FrozenCastPlan {
   targetDepthBandId: DepthBandId;
   targetDepth: string;
   controlTechnique: string;
-  routeId: string;
+  routeId: VenueRouteId;
   path: "当前落点直线回收";
+}
+
+export interface CastPlanIdentity {
+  pointId: string;
+  pointName: string;
+  routeId: VenueRouteId;
 }
 
 export interface ManualPresentationState {
@@ -44,6 +51,12 @@ export function freezeCastPlan(input: Omit<FrozenCastPlan, "path">): FrozenCastP
     ...input,
     path: "当前落点直线回收" as const
   });
+}
+
+export function resolveCastPlanIdentity(frozenPlan: FrozenCastPlan | null, fallback: CastPlanIdentity): CastPlanIdentity {
+  return frozenPlan
+    ? { pointId: frozenPlan.pointId, pointName: frozenPlan.pointName, routeId: frozenPlan.routeId }
+    : fallback;
 }
 
 export function beginManualPresentation(coverage: number): ManualPresentationState {
@@ -84,8 +97,8 @@ export function restoreAutomatedPresentation(state: ManualPresentationState): Ma
   };
 }
 
-export function isCastPlanNavigationLocked(key: string, isW5Candidate: boolean, castIsLive: boolean): boolean {
-  if (!castIsLive) return false;
+export function isCastPlanNavigationLocked(key: string, isW5Candidate: boolean, phase: CastPlanPhase): boolean {
+  if (phase === "planning") return false;
   if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(key)) return true;
   return isW5Candidate && key.toLowerCase() === "a";
 }

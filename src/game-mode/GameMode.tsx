@@ -83,7 +83,9 @@ import {
   freezeCastPlan,
   isCastPlanNavigationLocked,
   recommendedDepthBand,
+  resolveCastPlanIdentity,
   restoreAutomatedPresentation,
+  type CastPlanPhase,
   type DepthBandId,
   type FrozenCastPlan,
   type ManualPresentationState
@@ -138,7 +140,6 @@ import {
 
 type MapMode = "terrain" | "substrate" | "temperature";
 type JourneyStage = "browse" | "spot";
-type CastPhase = "planning" | "waiting" | "presenting" | "hooked" | "refused";
 type PrimaryPage = "camp" | "water" | "tackle" | "creel" | "career";
 type ContextPanel = "target" | "notes" | "daily" | "notifications";
 
@@ -423,7 +424,7 @@ export function GameMode() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [venue, setVenue] = useState(1);
   const [journeyStage, setJourneyStage] = useState<JourneyStage>("browse");
-  const [phase, setPhase] = useState<CastPhase>("planning");
+  const [phase, setPhase] = useState<CastPlanPhase>("planning");
   const [hookedFish, setHookedFish] = useState<CaughtFish | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [fishBookOpen, setFishBookOpen] = useState(false);
@@ -638,8 +639,9 @@ export function GameMode() {
     ? activeRoute.id === "open-lure" ? "三小一大" : activeRoute.id === "cover-attack" ? "短抽慢收" : "缓收停顿"
     : player?.activeStrategy === "猛攻" ? "短抽慢收" : player?.activeStrategy === "跑刀" ? "匀收快搜" : "三小一大";
   const castIsLive = phase === "waiting" || phase === "presenting";
-  const targetDepth = castIsLive && frozenCastPlan ? frozenCastPlan.targetDepth : selectedDepthBand.label;
-  const displayedControlTechnique = castIsLive && frozenCastPlan ? frozenCastPlan.controlTechnique : controlTechnique;
+  const castPlanIsFrozen = phase !== "planning";
+  const targetDepth = castPlanIsFrozen && frozenCastPlan ? frozenCastPlan.targetDepth : selectedDepthBand.label;
+  const displayedControlTechnique = castPlanIsFrozen && frozenCastPlan ? frozenCastPlan.controlTechnique : controlTechnique;
   const automaticCoverage = phase === "waiting" ? 54 : w5Presentation.coverage;
   const castCoverage = manualControl
     ? manualPresentation.coverage
@@ -1095,7 +1097,7 @@ export function GameMode() {
         return;
       }
       if (journeyStage !== "spot") return;
-      if (isCastPlanNavigationLocked(event.key, isW5Candidate, castIsLive)) {
+      if (isCastPlanNavigationLocked(event.key, isW5Candidate, phase)) {
         event.preventDefault();
         return;
       }
@@ -1458,6 +1460,13 @@ export function GameMode() {
   function enterFight() {
     if (!hookedFish || !player) return;
     clearPresentationTimers();
+    const castIdentity = resolveCastPlanIdentity(frozenCastPlan, {
+      pointId: hotspot.id,
+      pointName: hotspot.name,
+      routeId: activePlan?.routeId ?? activeRoute.id
+    });
+    const frozenHotspot = venueHotspots.find((point) => point.id === castIdentity.pointId) ?? hotspot;
+    const frozenRoute = W5_ROUTES.find((route) => route.id === castIdentity.routeId) ?? activeRoute;
     const strikeTimingMs = isW5Candidate && biteStartedAtRef.current !== null
       ? Math.max(0, Math.round(performance.now() - biteStartedAtRef.current))
       : undefined;
@@ -1471,15 +1480,15 @@ export function GameMode() {
       runtimeView: getV7RuntimeView(player),
       venue,
       venueName: venueProfile.name,
-      pointName: hotspot.name,
-      pointId: hotspot.id,
-      routeId: activePlan?.routeId,
-      routeLabel: isW5Candidate ? activeRoute.label : player.activeStrategy,
-      lureId: isW5Candidate ? activeRoute.lureId : undefined,
+      pointName: castIdentity.pointName,
+      pointId: castIdentity.pointId,
+      routeId: castIdentity.routeId,
+      routeLabel: isW5Candidate ? frozenRoute.label : player.activeStrategy,
+      lureId: isW5Candidate ? frozenRoute.lureId : undefined,
       ecologyRevision: activePlan?.ecologyRevision ?? venueProfile.ecologyRevision,
       ecologyPhase: activePlan?.ecologyPhase ?? currentEcologyPhase,
       tackleId: player.activeTackle,
-      riskProfile: fightRiskProfile(venueProfile, hotspot, activeRoute),
+      riskProfile: fightRiskProfile(venueProfile, frozenHotspot, frozenRoute),
       strikeQuality,
       strikeTimingMs,
       createdAt: Date.now()
@@ -1873,7 +1882,7 @@ export function GameMode() {
                 style={{ left: `${point.x}%`, top: `${point.y}%` }}
                 onClick={() => chooseHotspot(index)}
                 aria-pressed={index === hotspotIndex}
-                disabled={castIsLive}
+                disabled={castPlanIsFrozen}
               >
                 <span>{index + 1}</span><strong>{point.name}</strong><small>{point.label}</small>
               </button>
