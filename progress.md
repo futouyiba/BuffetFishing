@@ -393,3 +393,23 @@ Active continuation objective: 设计并开发整合中鱼、关卡、门票、�
 - 新增 `docs/V7Session冻结运行视图与字段消费合同-v0.1.md`，记录唯一读取路径、六字段消费语义、跨页冻结和可观测性。本地资料已足够，不需要重复读取飞书。
 - 当前共 124 项自动化测试全部通过，TypeScript 类型检查和生产构建通过；构建只保留既有主包超过 500 kB 提示。标准网页游戏客户端与完整桌面/手机回放通过，桌面 1280、手机 390 均为 `consumer seed / runtime-seed-adapter-v2 / values not loaded / no integrity issue`，无横向溢出或控制台错误。产物位于 `output/web-game/v7-runtime-consumers-standard/` 与 `output/web-game/proof-submission-e2e/`。
 - 下一实现入口：建立只追加运行遥测回执。每个 Session 汇总 config revision、六字段消费确认、实际鱼重/搏鱼时长、维修、产出 variance 和奖励预算使用量；可信遥测服务按 release/receipt/assignment 聚合并回写九条停止线，客户端不能自证灰度成功。
+
+## 2026-07-23 · V3 W5 只读仿真闭环一期
+
+- 新增 V3 revision 325 的 W5 来源快照，覆盖低/中/高提纯的单位时间参数、鱼篮、收益目标和实际消耗；每个输入字段保留工作表、单元格、原值、公式和校验状态。
+- 主控锚点 D15:D17 的 kgf 标题与倍率公式冲突被显式标记并阻断，不参与仿真。W05 中间篮明细 1,686 与主控目标 1,680 的差异保留为警告。
+- 新增确定性 `v3-attempt-loop-0.1.0`，支持固定策略、时长和随机种子，产出版本化结果、目标偏差、鱼种分布和稳定 `runId`。
+- 新增 `/#v3-lab` 数值闭环实验台，展示来源 revision、只读状态、阻断字段、输入参数、运行账本和目标偏差，并可导出独立 JSON。
+- 新增 `docs/V3只读仿真与结果快照合同-v0.1.md`。本期不向 V3、玩家资产或正式数据库写入；下一阶段是在线只读适配器和带幂等、审批、回执的独立结果表写入。
+- 全量 140 项自动化测试、TypeScript 与生产构建通过；标准网页游戏客户端完成运行按钮、`render_game_to_text`、桌面截图和控制台检查，390px 手机端无横向溢出或控制台错误。构建只保留既有主包超过 500 kB 提示。
+
+### PR #23 阻断审查修复
+
+- W5 输入不再由“有值/有公式”自动升级为 verified；适配器升级到 0.2.0，并明确冻结为 `calibration-fixture / candidate / calibration-only / 0 validated / 0 active`。正式 V3、校准 fixture、seed fallback 和 blocked 四种状态在页面与 `render_game_to_text` 中分开展示。
+- 鱼篮 F–M 的鱼种代号、参考鱼种、权重、期望重量、单价、单条价值、收益贡献和推荐钓法全部改为逐字段 provenance，保存 V3 revision 325、sheet `27QZ68`、单元格、原值/公式、状态和读取时间。
+- `v3-attempt-loop-0.2.0` 在进入循环前校验输入分类、运行策略和全部 profile/鱼篮消费字段；`conflict`、`source_gap`、seed fallback、非有限数、非法概率、负权重和无进度耗时均 fail closed。
+- 输入快照使用规范化完整内容生成 64 位 `inputFingerprint`，`runId` 绑定该指纹与运行参数；相同 snapshotId 下修改成功耗时会同时改变结果、输入指纹和 runId。
+- `runId` 的运行参数改用固定字段顺序与规范化序列化；语义相同但属性插入顺序不同的 options 会得到相同结果与 runId，并有专门回归测试。
+- 时长和种子要求有限整数并限制在 1–1440 分钟、0–4294967295。页面会显示明确错误并保留上一份有效结果，非法数据不再导出为 `null`。
+- `npm test` 146/146、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过；构建只保留既有大包提示。标准网页游戏客户端和完整浏览器回放通过：1280 桌面与 390 手机无控制台错误，手机 `scrollWidth = clientWidth = 390`；非法时长被拒绝后可恢复，结果 JSON 下载成功且不含 `null/NaN/Infinity`。证据位于 `output/web-game/v3-simulation-review-fixes/`。
+- 第二轮复审修复后，聚焦测试 12/12、全量测试 149/149、TypeScript 类型检查、生产构建与 `git diff --check` 通过；标准网页游戏客户端连续两次运行得到稳定的 `v3run-244cf5d7b17099fe`，截图与 `render_game_to_text` 一致且无控制台错误。证据位于 `output/web-game/v3-run-id-order-fix/`。

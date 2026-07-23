@@ -2,11 +2,12 @@
 
 基于 FG 成长与循环设计实现的 React + TypeScript + PixiJS 网页原型。默认入口是可玩的钓鱼冒险模式；成长模拟器和搏鱼实验室作为设计验证工具保留。
 
-## 三个入口
+## 四个入口
 
 - `/#game`：冒险模式。营地整备、关卡、门票、俯视选点、中鱼、侧视搏鱼和结算回流。
 - `/#fight-lab`：侧视搏鱼物理实验室。
 - `/#simulator`：原成长、经济、鱼护、任务与数据模拟器。
+- `/#v3-lab`：V3 数值闭环实验台。使用带来源追踪的 W5 候选快照做 calibration-only 仿真，并导出独立结果 JSON。
 
 ## 数据
 
@@ -17,6 +18,8 @@ public/v2_consolidated_data.json
 ```
 
 如果正式 JSON 不存在、超时或校验失败，会启用 `src/data/seedData.ts` 中的临时 seed 数据。seed 只用于打通工程与交互闭环，界面会持续显示提示，不能作为正式数值平衡依据。
+
+V3 实验台当前使用 `FG 数值设计 v3 总表` revision 325 的 W5 只读校准 fixture。由于来源裁决 Issue #16 尚未完成，它明确保持 `candidate / calibration-only / 0 validated / 0 active`，不能当成正式 V3 配置。每个 profile 与鱼篮字段保留工作表、sheet ID、单元格、原值、公式、读取时间和状态；冲突字段在运行前 fail closed。结果以完整输入内容指纹生成稳定身份，下载为独立 JSON，不会自动写回 V3 或玩家资产。
 
 ## 已实现闭环
 
