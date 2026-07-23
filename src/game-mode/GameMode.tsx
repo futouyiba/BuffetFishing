@@ -75,6 +75,19 @@ import {
 import { fetchV7RuntimeTelemetrySync } from "../data/v7RuntimeTelemetrySync";
 import type { CaughtFish, FishingData, InitialLoopDirection, MarketTask, MigrationMainVariable, PlayerState, ProofReviewKind, RecoveryDecisionAction, Strategy, TackleSet, V7PlayerStudyQuestionnaire, V7PlayerStudySubmissionRecord, VenuePlan, VenueRouteId, W5LureId, WaterLayer, WeatherType } from "../domain/types";
 import { consumeFightResult, savePendingFight } from "./fightSession";
+import {
+  adjustManualRetrieveGear,
+  applyManualReel,
+  beginManualPresentation,
+  DEPTH_BANDS,
+  freezeCastPlan,
+  recommendedDepthBand,
+  restoreAutomatedPresentation,
+  type DepthBandId,
+  type FrozenCastPlan,
+  type ManualPresentationState
+} from "./castPlanControls";
+import { CastInputSurface, DepthBandSelector } from "./castPlanControlsView";
 import type { FightRiskProfile } from "../fight-lab/types";
 import {
   activateVenuePlan,
@@ -417,6 +430,9 @@ export function GameMode() {
   const [contextPanel, setContextPanel] = useState<ContextPanel | null>(null);
   const [fishEvidenceOpen, setFishEvidenceOpen] = useState(false);
   const [manualControl, setManualControl] = useState(false);
+  const [selectedDepthBandId, setSelectedDepthBandId] = useState<DepthBandId>("mid");
+  const [frozenCastPlan, setFrozenCastPlan] = useState<FrozenCastPlan | null>(null);
+  const [manualPresentation, setManualPresentation] = useState<ManualPresentationState>(() => beginManualPresentation(0));
   const [selectedTackleId, setSelectedTackleId] = useState<string | null>(null);
   const [purchaseCandidateId, setPurchaseCandidateId] = useState<string | null>(null);
   const [tackleReceipt, setTackleReceipt] = useState<TackleReturnReceipt | null>(null);
@@ -615,12 +631,18 @@ export function GameMode() {
     : isW5Candidate
       ? "迁移旧知识，并证明一条可持续路线"
       : "结合环境与渔获证据，完成当前水域计划";
-  const targetDepth = hotspot.layer === "surface" ? "0.5–1.5 米" : hotspot.layer === "mid" ? "2–4 米" : hotspot.layer === "bottom" ? "4–7 米" : "1–5 米";
+  const recommendedDepthBandId = recommendedDepthBand(hotspot.layer);
+  const selectedDepthBand = DEPTH_BANDS.find((band) => band.id === selectedDepthBandId) ?? DEPTH_BANDS[1];
   const controlTechnique = isW5Candidate
     ? activeRoute.id === "open-lure" ? "三小一大" : activeRoute.id === "cover-attack" ? "短抽慢收" : "缓收停顿"
     : player?.activeStrategy === "猛攻" ? "短抽慢收" : player?.activeStrategy === "跑刀" ? "匀收快搜" : "三小一大";
   const castIsLive = phase === "waiting" || phase === "presenting";
-  const castCoverage = phase === "waiting" ? 54 : w5Presentation.coverage;
+  const targetDepth = castIsLive && frozenCastPlan ? frozenCastPlan.targetDepth : selectedDepthBand.label;
+  const displayedControlTechnique = castIsLive && frozenCastPlan ? frozenCastPlan.controlTechnique : controlTechnique;
+  const automaticCoverage = phase === "waiting" ? 54 : w5Presentation.coverage;
+  const castCoverage = manualControl
+    ? manualPresentation.coverage
+    : Math.max(automaticCoverage, manualPresentation.coverage);
   const lureTravel = Math.max(0.08, 1 - castCoverage / 100);
   const lurePosition = {
     x: 50 + (hotspot.x - 50) * lureTravel,
@@ -651,8 +673,11 @@ export function GameMode() {
     setHookedFish(null);
     setPhase("planning");
     setManualControl(false);
+    setSelectedDepthBandId(recommendedDepthBandId);
+    setFrozenCastPlan(null);
+    setManualPresentation(beginManualPresentation(0));
     setFishEvidenceOpen(false);
-  }, [activeRoute.id, hotspot.id, venue]);
+  }, [activeRoute.id, hotspot.id, recommendedDepthBandId, venue]);
   const venueState = player ? { ...player, currentWeather: venueProfile.weather } : null;
   useEffect(() => {
     if (!player || !data) return;
@@ -1006,16 +1031,23 @@ export function GameMode() {
       fishEvidenceOpen,
       castPlan: journeyStage === "spot" ? {
         targetDepth,
-        controlTechnique,
+        selectedDepthBandId,
+        controlTechnique: displayedControlTechnique,
         path: "当前落点直线回收",
         currentDrift: "轻微",
         autoControl: manualControl ? "manual" : "auto",
-        coverage: castCoverage
+        coverage: castCoverage,
+        frozen: frozenCastPlan,
+        manualInput: manualControl ? {
+          retrieveGear: manualPresentation.retrieveGear,
+          reelActions: manualPresentation.reelActions,
+          lastInput: manualPresentation.lastInput
+        } : null
       } : null,
       w5Presentation: isW5Candidate ? w5Presentation : null
     });
     return () => { delete window.render_game_to_text; };
-  }, [activeRoute.label, castCoverage, controlTechnique, creelSaleOpen, creelSaleSummary, currentGoal, data, fishEvidenceOpen, hotspot, isW5Candidate, journeyStage, manualControl, mapMode, orderReplacementReceipt, phase, player, primaryPage, purchaseCandidate, resumeDecision, selectedOrder, selectedOrderEligibility, settlement, showCover, showHotspots, showPoints, tackleReceipt, targetDepth, venue, venueProfile, w5Presentation]);
+  }, [activeRoute.label, castCoverage, creelSaleOpen, creelSaleSummary, currentGoal, data, displayedControlTechnique, fishEvidenceOpen, frozenCastPlan, hotspot, isW5Candidate, journeyStage, manualControl, manualPresentation.lastInput, manualPresentation.reelActions, manualPresentation.retrieveGear, mapMode, orderReplacementReceipt, phase, player, primaryPage, purchaseCandidate, resumeDecision, selectedDepthBandId, selectedOrder, selectedOrderEligibility, settlement, showCover, showHotspots, showPoints, tackleReceipt, targetDepth, venue, venueProfile, w5Presentation]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -1184,7 +1216,17 @@ export function GameMode() {
       setNotice("当前路线拟饵已用尽；可在钓具页补给低成本运行候选，或切换熟悉鱼路线恢复。");
       return;
     }
+    const plan = freezeCastPlan({
+      pointId: hotspot.id,
+      pointName: hotspot.name,
+      targetDepthBandId: selectedDepthBand.id,
+      targetDepth: selectedDepthBand.label,
+      controlTechnique,
+      routeId: activePlan?.routeId ?? "familiar"
+    });
+    setFrozenCastPlan(plan);
     setManualControl(false);
+    setManualPresentation(restoreAutomatedPresentation(beginManualPresentation(0)));
     setFishEvidenceOpen(false);
     const sessionState = startRuntimeBoundRouteSession(data, player, venue, activePlan?.routeId ?? "familiar");
     const hooked = hookFish(data, sessionState, {
@@ -1223,46 +1265,7 @@ export function GameMode() {
         signal: "轻触与试探出现，尚未形成有效咬口",
         nextAction: `执行${activeRoute.presentation.pause}`
       })));
-      schedulePresentation(1550, () => {
-        const decision = resolveW5Presentation(activeRoute.id, hotspot.id, adjustedMainVariable);
-        if (decision.resolution === "refused") {
-          setHookedFish(null);
-          setPhase("refused");
-          setW5Presentation((current) => ({ ...current, stage: "refused", coverage: 100, signal: decision.signal, evidence: decision.evidence, nextAction: decision.nextAction }));
-          updatePlayer((state) => addLog(updateVenuePlan(state, venue, {
-            evidenceSummary: decision.evidence,
-            nextAction: decision.nextAction
-          }), `${hotspot.name}呈现样本：${decision.signal}`, "system"));
-          return;
-        }
-        setPhase("hooked");
-        biteStartedAtRef.current = performance.now();
-        setW5Presentation((current) => ({ ...current, stage: "effective-bite", coverage: 92, signal: decision.signal, evidence: decision.evidence, nextAction: decision.nextAction, strikeWindowRemainingMs: W5_STRIKE_WINDOW_MS }));
-        setPlayer((current) => current ? addActivity(current, 6, `${hotspot.name}形成有效咬口`) : current);
-        for (let elapsed = 200; elapsed < W5_STRIKE_WINDOW_MS; elapsed += 200) {
-          schedulePresentation(elapsed, () => setW5Presentation((current) => ({ ...current, strikeWindowRemainingMs: Math.max(0, W5_STRIKE_WINDOW_MS - elapsed) })));
-        }
-        schedulePresentation(W5_STRIKE_WINDOW_MS, () => {
-          setPhase((currentPhase) => {
-            if (currentPhase !== "hooked") return currentPhase;
-            setHookedFish(null);
-            setW5Presentation((current) => ({
-              ...current,
-              stage: "missed",
-              coverage: 100,
-              signal: "有效咬口窗口结束，未及时刺鱼",
-              evidence: "呈现已形成有效咬口，但刺鱼时机没有被执行",
-              nextAction: "保持呈现变量，只修正刺鱼时机",
-              strikeWindowRemainingMs: 0
-            }));
-            updatePlayer((state) => addLog(updateVenuePlan(state, venue, {
-              evidenceSummary: "呈现已形成有效咬口，但刺鱼时机没有被执行",
-              nextAction: "保持呈现变量，只修正刺鱼时机"
-            }), `${hotspot.name}错失有效咬口窗口`, "warning"));
-            return "refused";
-          });
-        });
-      });
+      schedulePresentation(1550, () => resolvePresentationOutcome(adjustedMainVariable));
       return;
     }
 
@@ -1282,10 +1285,52 @@ export function GameMode() {
     presentationTimersRef.current.push(window.setTimeout(callback, delay));
   }
 
+  function resolvePresentationOutcome(adjustedMainVariable: boolean) {
+    const decision = resolveW5Presentation(activeRoute.id, hotspot.id, adjustedMainVariable);
+    if (decision.resolution === "refused") {
+      setHookedFish(null);
+      setPhase("refused");
+      setW5Presentation((current) => ({ ...current, stage: "refused", coverage: 100, signal: decision.signal, evidence: decision.evidence, nextAction: decision.nextAction }));
+      updatePlayer((state) => addLog(updateVenuePlan(state, venue, {
+        evidenceSummary: decision.evidence,
+        nextAction: decision.nextAction
+      }), `${hotspot.name}呈现样本：${decision.signal}`, "system"));
+      return;
+    }
+    setPhase("hooked");
+    biteStartedAtRef.current = performance.now();
+    setW5Presentation((current) => ({ ...current, stage: "effective-bite", coverage: 92, signal: decision.signal, evidence: decision.evidence, nextAction: decision.nextAction, strikeWindowRemainingMs: W5_STRIKE_WINDOW_MS }));
+    setPlayer((current) => current ? addActivity(current, 6, `${hotspot.name}形成有效咬口`) : current);
+    for (let elapsed = 200; elapsed < W5_STRIKE_WINDOW_MS; elapsed += 200) {
+      schedulePresentation(elapsed, () => setW5Presentation((current) => ({ ...current, strikeWindowRemainingMs: Math.max(0, W5_STRIKE_WINDOW_MS - elapsed) })));
+    }
+    schedulePresentation(W5_STRIKE_WINDOW_MS, () => {
+      setPhase((currentPhase) => {
+        if (currentPhase !== "hooked") return currentPhase;
+        setHookedFish(null);
+        setW5Presentation((current) => ({
+          ...current,
+          stage: "missed",
+          coverage: 100,
+          signal: "有效咬口窗口结束，未及时刺鱼",
+          evidence: "呈现已形成有效咬口，但刺鱼时机没有被执行",
+          nextAction: "保持呈现变量，只修正刺鱼时机",
+          strikeWindowRemainingMs: 0
+        }));
+        updatePlayer((state) => addLog(updateVenuePlan(state, venue, {
+          evidenceSummary: "呈现已形成有效咬口，但刺鱼时机没有被执行",
+          nextAction: "保持呈现变量，只修正刺鱼时机"
+        }), `${hotspot.name}错失有效咬口窗口`, "warning"));
+        return "refused";
+      });
+    });
+  }
+
   function retrieveW5Presentation() {
     if (!isW5Candidate || (phase !== "presenting" && phase !== "refused")) return;
     clearPresentationTimers();
     setManualControl(false);
+    setManualPresentation((current) => restoreAutomatedPresentation(current));
     biteStartedAtRef.current = null;
     setHookedFish(null);
     setPhase("planning");
@@ -1319,24 +1364,76 @@ export function GameMode() {
     if (!castIsLive) return;
     if (!manualControl) {
       clearPresentationTimers();
-      setManualControl(true);
-      setW5Presentation((current) => ({
-        ...current,
-        signal: "人工接管中 · 左键收线，滚轮调整卸力",
-        nextAction: "完成这一竿，或恢复方案后按当前点复投"
-      }));
-      setNotice("已人工接管：左键收线，滚轮调整卸力；落点与目标水层保持不变。");
-      return;
-    }
-    if (isW5Candidate) retrieveW5Presentation();
-    else {
       if (waitingTimerRef.current !== null) window.clearTimeout(waitingTimerRef.current);
       waitingTimerRef.current = null;
-      setHookedFish(null);
-      setPhase("planning");
-      setManualControl(false);
+      setManualControl(true);
+      setManualPresentation(beginManualPresentation(castCoverage));
+      setW5Presentation((current) => ({
+        ...current,
+        signal: "人工接管中 · 左键收线，滚轮调整收线档",
+        nextAction: "输入会继承当前覆盖进度；可随时恢复自动方案"
+      }));
+      setNotice("已人工接管：左键收线，滚轮调整收线档；冻结方案与当前覆盖进度保持不变。");
+      return;
     }
-    setNotice("已保存本点方案；可直接按相同落点恢复自动试探。");
+    resumeAutomatedPlan();
+  }
+
+  function resumeAutomatedPlan() {
+    if (!castIsLive || !manualControl) return;
+    const resumed = restoreAutomatedPresentation(manualPresentation);
+    setManualPresentation(resumed);
+    setManualControl(false);
+    setW5Presentation((current) => ({
+      ...current,
+      coverage: Math.max(current.coverage, resumed.coverage),
+      signal: "已恢复冻结的自动方案",
+      nextAction: `从覆盖 ${resumed.coverage}% 继续，不重置落点与目标深度`
+    }));
+    if (isW5Candidate) {
+      const adjustedMainVariable = w5Presentation.adjustedMainVariable;
+      schedulePresentation(450, () => setW5Presentation((current) => ({
+        ...current,
+        stage: "trial",
+        coverage: Math.min(88, Math.max(current.coverage + 12, resumed.coverage)),
+        signal: "自动方案已从人工接管点继续",
+        nextAction: `按${activeRoute.presentation.pause}完成本次覆盖`
+      })));
+      schedulePresentation(1050, () => resolvePresentationOutcome(adjustedMainVariable));
+    } else {
+      waitingTimerRef.current = window.setTimeout(() => {
+        setPhase("hooked");
+        setPlayer((current) => current ? addActivity(current, 6, `${hotspot.name}中鱼`) : current);
+      }, 900);
+    }
+    setNotice(`已恢复自动方案：从覆盖 ${resumed.coverage}% 继续，本竿冻结方案未改变。`);
+  }
+
+  function handleManualReel() {
+    if (!manualControl || !castIsLive) return;
+    setManualPresentation((current) => {
+      const next = applyManualReel(current);
+      setW5Presentation((presentation) => ({
+        ...presentation,
+        coverage: Math.max(presentation.coverage, next.coverage),
+        signal: `人工收线 · ${next.retrieveGear} 档`,
+        nextAction: `覆盖推进至 ${next.coverage}%`
+      }));
+      return next;
+    });
+  }
+
+  function handleManualWheel(deltaY: number) {
+    if (!manualControl || !castIsLive) return;
+    setManualPresentation((current) => {
+      const next = adjustManualRetrieveGear(current, deltaY);
+      setW5Presentation((presentation) => ({
+        ...presentation,
+        signal: `人工接管中 · 收线 ${next.retrieveGear} 档`,
+        nextAction: "左键收线；恢复自动方案时从当前覆盖继续"
+      }));
+      return next;
+    });
   }
 
   function pauseAndReviewPlan() {
@@ -1349,6 +1446,7 @@ export function GameMode() {
       setPhase("planning");
     }
     setManualControl(false);
+    setManualPresentation((current) => restoreAutomatedPresentation(current));
     setNotice("已暂停本竿并返回方案；当前落点保持不变。");
   }
 
@@ -1722,7 +1820,11 @@ export function GameMode() {
               </aside>
             )}
 
-          <div className="water-map-frame">
+          <CastInputSurface
+            active={manualControl && castIsLive}
+            onReel={handleManualReel}
+            onRetrieveGear={handleManualWheel}
+          >
             <img className="water-map-image" src={MAP_IMAGES[mapMode]} alt={`${venueProfile.name}${MAP_MODE_LABELS[mapMode]}图层`} />
             {journeyStage === "spot" && (
               <>
@@ -1766,6 +1868,7 @@ export function GameMode() {
                 style={{ left: `${point.x}%`, top: `${point.y}%` }}
                 onClick={() => chooseHotspot(index)}
                 aria-pressed={index === hotspotIndex}
+                disabled={castIsLive}
               >
                 <span>{index + 1}</span><strong>{point.name}</strong><small>{point.label}</small>
               </button>
@@ -1776,7 +1879,15 @@ export function GameMode() {
               <span>{mapMode === "substrate" ? "沙 · 砾石 · 岩 · 泥" : mapMode === "temperature" ? "浅水偏暖 · 深水偏冷" : "等深线 1m · 结构常显"}</span>
             </div>
 
-            {phase === "waiting" && <div className="live-water-signal"><Waves size={18} /><div><strong>拟饵已落水 · 正在自动试探</strong><small>{hotspot.name} · 直线回收，水流仅造成轻微横偏</small></div></div>}
+            {phase === "waiting" && (
+              <div className={`live-water-signal ${manualControl ? "manual" : ""}`}>
+                {manualControl ? <Hand size={18} /> : <Waves size={18} />}
+                <div>
+                  <strong>{manualControl ? `人工收线 · ${manualPresentation.retrieveGear} 档` : "拟饵已落水 · 正在自动试探"}</strong>
+                  <small>{manualControl ? `覆盖 ${castCoverage}% · 左键继续收线，滚轮调整档位` : `${hotspot.name} · 直线回收，水流仅造成轻微横偏`}</small>
+                </div>
+              </div>
+            )}
             {phase === "presenting" && (
               <div className={`live-water-signal ${manualControl ? "manual" : ""}`}>
                 {manualControl ? <Hand size={18} /> : <RefreshCw size={18} />}
@@ -1806,12 +1917,19 @@ export function GameMode() {
                 <button type="button" className="water-primary compact" onClick={enterFight}>{isW5Candidate ? "刺鱼并进入侧视搏鱼" : "进入侧视搏鱼"} <ChevronRight size={17} /></button>
               </div>
             )}
-          </div>
+          </CastInputSurface>
 
           {journeyStage === "spot" && phase === "planning" && (
             <aside className="cast-plan-panel" aria-label="本竿抛投方案">
               <section><span>落点</span><strong>{hotspot.name}</strong><small>{hotspot.label} · {data.layer_labels[hotspot.layer]}</small></section>
-              <section className="depth-plan"><span>目标水层</span><strong>{targetDepth}</strong><div><i /><b /></div><small>抛投前设置；落水后自动追踪估计深度</small></section>
+              <section className="depth-plan">
+                <span>目标水层</span>
+                <DepthBandSelector
+                  selectedId={selectedDepthBand.id}
+                  recommendedId={recommendedDepthBandId}
+                  onSelect={setSelectedDepthBandId}
+                />
+              </section>
               <section><span>拟饵钓组</span><strong>{isW5Candidate ? activeRoute.presentation.lure : `${activeTackle.rod} · ${activeTackle.bait}`}</strong><small>{isW5Candidate ? activeRoute.presentation.workLayer : `${activeTackle.method} · ${data.layer_labels[env.methodLayer]}方案`}</small></section>
               <section className="technique-plan"><span>控饵手法</span><strong>{controlTechnique}</strong><small><RefreshCw size={13} />自动循环 · 沿当前落点直线回收</small></section>
               <section className="risk-plan"><span>主要风险</span><strong>{hotspot.risk ?? "水流轻微横偏"}</strong><small>水流只造成轻微偏移，不改变本点重复试验。</small></section>
@@ -1825,7 +1943,7 @@ export function GameMode() {
               </div>
               <footer>
                 <small>本竿 {consumption.gold + consumption.ticket_cost} 金币 · {consumption.stamina} 体力</small>
-                <button type="button" className="water-primary" onClick={beginCast}><Target size={19} />确认落点并抛投</button>
+                <button type="button" className="water-primary" onClick={beginCast}><Target size={19} />冻结方案并抛投</button>
               </footer>
             </aside>
           )}
@@ -1858,13 +1976,17 @@ export function GameMode() {
             </section>
           ) : castIsLive ? (
             <section className="live-control-bar" aria-label="落水后的控饵状态">
-              <div><span>目标水层</span><strong>{targetDepth}</strong></div>
+              <div><span>目标水层 · 已冻结</span><strong>{targetDepth}</strong></div>
               <div><span>估计深度</span><strong>{estimatedDepth}</strong></div>
-              <div><span>当前手法</span><strong>{controlTechnique}</strong></div>
-              <div><span>自动控饵</span><strong>{manualControl ? "人工接管" : "自动循环"}</strong></div>
+              <div><span>当前手法</span><strong>{displayedControlTechnique}</strong></div>
+              <div className="control-owner">
+                <span>控制权</span>
+                <strong>{manualControl ? "人工接管" : "自动循环"}</strong>
+                {manualControl && <small aria-live="polite">收线 {manualPresentation.retrieveGear} 档 · 左键已执行 {manualPresentation.reelActions} 次</small>}
+              </div>
               <div className="live-coverage"><span>覆盖进度</span><strong>{castCoverage}%</strong><i><b style={{ width: `${castCoverage}%` }} /></i></div>
               <div className="live-risk"><span>当前风险</span><strong>{hotspot.risk ?? "水流轻微横偏"}</strong></div>
-              <button type="button" className="manual-button" onClick={interveneManually}><Hand size={18} />{manualControl ? "保存并恢复方案" : "人工介入"}</button>
+              <button type="button" className="manual-button" onClick={interveneManually}><Hand size={18} />{manualControl ? "恢复自动方案" : "人工介入"}</button>
               <button type="button" className="review-button" onClick={pauseAndReviewPlan}><CircleDot size={17} />暂停并查看方案</button>
             </section>
           ) : null}
