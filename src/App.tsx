@@ -209,6 +209,9 @@ export function App() {
           <a className="icon-button" href="#fight-lab" title="打开搏鱼实验室">
             <Waves size={18} />
           </a>
+          <a className="icon-button" href="#v3-lab" title="打开 V3 数值闭环实验台">
+            V3
+          </a>
           <button type="button" className="icon-button" onClick={() => updatePlayer((state) => advanceDay(data, state))} title="推进一天">
             <CalendarDays size={18} />
           </button>

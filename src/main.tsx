@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import { FightLab } from "./fight-lab/FightLab";
 import { GameMode } from "./game-mode/GameMode";
+import { V3SimulationLab } from "./v3-lab/V3SimulationLab";
 import "./styles.css";
 
 function Root() {
@@ -15,6 +16,7 @@ function Root() {
   }, []);
 
   if (hash === "#fight-lab") return <FightLab />;
+  if (hash === "#v3-lab") return <V3SimulationLab />;
   if (hash === "#simulator") return <App />;
   return <GameMode />;
 }
