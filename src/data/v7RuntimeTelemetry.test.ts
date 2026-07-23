@@ -190,7 +190,13 @@ async function persistPackages(state: PlayerState, packages: Array<NonNullable<R
   for (const record of packages) {
     next = appendV7RuntimeSessionTelemetryPackage(next, record);
     const upload = createV7RuntimeTelemetryUploadEnvelope(next, record.packageId, "2026-07-21T11:00:00.000Z").envelope!;
-    const posted = await postV7RuntimeTelemetryUpload(upload, "https://telemetry.example.test/v1/observations", next.currentDay, async () => ({ ok: true, status: 202, json: async () => ({ accepted: true }) }));
+    const posted = await postV7RuntimeTelemetryUpload(
+      upload,
+      "https://telemetry.example.test/v1/observations",
+      next.currentDay,
+      async () => ({ ok: true, status: 202, json: async () => ({ accepted: true }) }),
+      "2026-07-21T11:00:30.000Z"
+    );
     next = appendV7RuntimeTelemetryUploadAttempt(next, posted.attempt);
     const ingest = {
       schemaVersion: 1 as const,
@@ -254,6 +260,64 @@ describe("V7 runtime telemetry trust boundary", () => {
     expect(retry.idempotencyKey).toBe(record.packageFingerprint);
     expect(retry.uploadId).not.toBe(state.v7RuntimeTelemetryUploadAttempts[0].uploadId);
     expect(failed.attempt).toMatchObject({ outcome: "transport-failed", failureCode: "network:TypeError" });
+  });
+
+  it("accepts persistence receipts only after their bound request was dispatched", async () => {
+    let state = stateWithSessions();
+    const record = buildV7RuntimeSessionTelemetryPackage(state, "session-1", "2026-07-21T11:00:00.000Z").package!;
+    state = appendV7RuntimeSessionTelemetryPackage(state, record);
+    const upload = createV7RuntimeTelemetryUploadEnvelope(state, record.packageId, "2026-07-21T11:00:00.000Z").envelope!;
+    const posted = await postV7RuntimeTelemetryUpload(
+      upload,
+      "https://telemetry.example.test/v1/observations",
+      state.currentDay,
+      async () => ({ ok: true, status: 202, json: async () => ({ accepted: true }) }),
+      "2026-07-21T11:00:30.000Z"
+    );
+    state = appendV7RuntimeTelemetryUploadAttempt(state, posted.attempt);
+    const receipt = {
+      schemaVersion: 1 as const,
+      receiptId: "ingest-timing-session-1",
+      authorityId: "telemetry-ingest-authority",
+      authorityName: "Telemetry Ingest Authority",
+      issuedAt: "2026-07-21T11:00:29.000Z",
+      uploadId: upload.uploadId,
+      requestFingerprint: posted.attempt.requestFingerprint,
+      packageId: record.packageId,
+      packageFingerprint: record.packageFingerprint,
+      idempotencyKey: record.packageFingerprint,
+      releaseId: record.releaseId,
+      deploymentReceiptId: record.deploymentReceiptId,
+      rolloutStageId: record.rolloutStageId,
+      outcome: "accepted" as const,
+      persistedObservationId: "persisted-timing-session-1",
+      storageRevision: "storage-r1",
+      rejectionReason: null,
+      aggregationWindowRef: "aggregate-window://canary-10"
+    };
+    const attestation = {
+      integrationId: "v7-runtime-telemetry-ingest-receipt-adapter-v1" as const,
+      channel: "verified-server" as const,
+      authorityId: receipt.authorityId,
+      payloadFingerprint: getV7RuntimeTelemetryIngestReceiptEnvelopeFingerprint(receipt),
+      verifiedAt: "2026-07-21T11:00:31.000Z"
+    };
+    const premature = importV7RuntimeTelemetryIngestReceipt(state, receipt, attestation);
+    expect(premature.issue).toBe("接收确认没有绑定已成功发出的请求或时序无效");
+    expect(premature.state.v7RuntimeTelemetryIngestReceipts).toHaveLength(0);
+
+    const subsequentReceipt = { ...receipt, issuedAt: "2026-07-21T11:00:31.000Z" };
+    const subsequent = importV7RuntimeTelemetryIngestReceipt(state, subsequentReceipt, {
+      ...attestation,
+      payloadFingerprint: getV7RuntimeTelemetryIngestReceiptEnvelopeFingerprint(subsequentReceipt)
+    });
+    expect(subsequent.issue).toBeNull();
+    expect(subsequent.state.v7RuntimeTelemetryIngestReceipts[0]).toMatchObject({
+      receiptId: subsequentReceipt.receiptId,
+      uploadId: upload.uploadId,
+      requestFingerprint: posted.attempt.requestFingerprint,
+      trust: "verified-server"
+    });
   });
 
   it("drives a persistent outbox through endpoint gating, invalid response backoff, and trusted wire import", async () => {
