@@ -276,7 +276,11 @@ export function runV3Simulation(
   if (!profile) throw new Error(`未知 V3 仿真配置：${options.profileId}`);
   assertProfileIsRunnable(profile, input);
   const sourceStateCounts = getV3SourceStateCounts(input);
-  const normalizedOptions = { ...options };
+  const normalizedOptions: V3SimulationOptions = {
+    profileId: options.profileId,
+    durationMinutes: options.durationMinutes,
+    seed: options.seed
+  };
   const inputFingerprint = getV3SimulationInputFingerprint(input);
   const random = createRandom(options.seed);
   const targetSeconds = options.durationMinutes * 60;
@@ -345,7 +349,7 @@ export function runV3Simulation(
     actualConsumptionPerHour: consumptionPerHour,
     targetRtp: fields.targetRtp.value
   };
-  const runIdentity = JSON.stringify({
+  const runIdentity = canonicalStringify({
     inputFingerprint,
     adapter: input.adapterVersion,
     mechanism: "v3-attempt-loop-0.2.0",

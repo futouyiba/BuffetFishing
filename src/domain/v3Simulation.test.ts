@@ -108,6 +108,27 @@ describe("V3 simulation loop", () => {
     expect(second.runId).not.toBe(first.runId);
   });
 
+  it("keeps run identity stable when equivalent option keys use a different insertion order", () => {
+    const ordered = {
+      profileId: "w5-high" as const,
+      durationMinutes: 60,
+      seed: 20260723
+    };
+    const reordered = {
+      seed: 20260723,
+      durationMinutes: 60,
+      profileId: "w5-high" as const
+    };
+
+    const first = runV3Simulation(ordered);
+    const second = runV3Simulation(reordered);
+
+    expect(second.metrics).toEqual(first.metrics);
+    expect(second.options).toEqual(first.options);
+    expect(second.inputFingerprint).toBe(first.inputFingerprint);
+    expect(second.runId).toBe(first.runId);
+  });
+
   it("rejects conflicted fields in profiles and basket entries before running", () => {
     const conflictedTime = cloneInput();
     conflictedTime.profiles[1].fields.successFightSeconds.valueState = "conflict";

@@ -396,5 +396,7 @@ Active continuation objective: 设计并开发整合中鱼、关卡、门票、�
 - 鱼篮 F–M 的鱼种代号、参考鱼种、权重、期望重量、单价、单条价值、收益贡献和推荐钓法全部改为逐字段 provenance，保存 V3 revision 325、sheet `27QZ68`、单元格、原值/公式、状态和读取时间。
 - `v3-attempt-loop-0.2.0` 在进入循环前校验输入分类、运行策略和全部 profile/鱼篮消费字段；`conflict`、`source_gap`、seed fallback、非有限数、非法概率、负权重和无进度耗时均 fail closed。
 - 输入快照使用规范化完整内容生成 64 位 `inputFingerprint`，`runId` 绑定该指纹与运行参数；相同 snapshotId 下修改成功耗时会同时改变结果、输入指纹和 runId。
+- `runId` 的运行参数改用固定字段顺序与规范化序列化；语义相同但属性插入顺序不同的 options 会得到相同结果与 runId，并有专门回归测试。
 - 时长和种子要求有限整数并限制在 1–1440 分钟、0–4294967295。页面会显示明确错误并保留上一份有效结果，非法数据不再导出为 `null`。
 - `npm test` 146/146、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过；构建只保留既有大包提示。标准网页游戏客户端和完整浏览器回放通过：1280 桌面与 390 手机无控制台错误，手机 `scrollWidth = clientWidth = 390`；非法时长被拒绝后可恢复，结果 JSON 下载成功且不含 `null/NaN/Infinity`。证据位于 `output/web-game/v3-simulation-review-fixes/`。
+- 第二轮复审修复后，聚焦测试 12/12、全量测试 149/149、TypeScript 类型检查、生产构建与 `git diff --check` 通过；标准网页游戏客户端连续两次运行得到稳定的 `v3run-244cf5d7b17099fe`，截图与 `render_game_to_text` 一致且无控制台错误。证据位于 `output/web-game/v3-run-id-order-fix/`。
