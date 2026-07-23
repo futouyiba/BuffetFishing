@@ -580,8 +580,9 @@ type RewardTrackDefinition = {
 ```text
 ProgressDecision accepted
 → TierReached
-→ RewardSettlementRequested
+→ 向 S03 提交 RewardSettlement command（不是公共领域事件）
 → S03 Transaction / Inventory delivery
+→ S03 提交后消费 RewardSettlementCommitted
 → capacity full 时进入 Escrow
 → Choice 奖励进入可审计选择授权
 → TierGrantReceipt
@@ -1044,6 +1045,7 @@ type RewardBudgetSnapshot = {
 - `WorldEventResultAccepted`；
 - `LeaderboardStandingVerified`；
 - `PassTransactionConfirmed/Refunded`；
+- `RewardSettlementCommitted`；
 - `ModerationDecisionIssued`；
 - `IncidentOpened/Resolved`。
 
@@ -1054,8 +1056,7 @@ type RewardBudgetSnapshot = {
 - `EventContributionAccepted/Rejected`；
 - `SeasonContributionAccepted/Rejected`；
 - `SeasonTierReached`；
-- `PassEntitlementGranted/Revoked`；
-- `TierRewardSettlementRequested`；
+- `EntitlementGranted/Revoked`；
 - `SeasonFreezeCreated`；
 - `OperationsNotificationRequested`；
 - `OperationsStopLineTriggered`。
