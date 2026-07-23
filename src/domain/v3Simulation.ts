@@ -254,6 +254,9 @@ function assertProfileIsRunnable(profile: V3SimulationProfile, input: V3Simulati
   ) {
     throw new Error("成功率字段必须在 0–1 之间");
   }
+  if (fields.actualConsumptionPerHour.value <= 0) {
+    throw new Error("实际消费/小时必须大于 0");
+  }
   if (profile.basket.some((entry) => entry.weight.value < 0 || entry.singleFishValue.value < 0)) {
     throw new Error("鱼篮权重和单条价值不得为负数");
   }
@@ -324,7 +327,7 @@ export function runV3Simulation(
   const grossPerHour = gross / elapsedHours;
   const consumptionPerHour = fields.actualConsumptionPerHour.value;
   const netPerHour = grossPerHour - consumptionPerHour;
-  const actualRtp = consumptionPerHour > 0 ? grossPerHour / consumptionPerHour : 0;
+  const actualRtp = grossPerHour / consumptionPerHour;
   const resultNumbers = {
     elapsedHours,
     fishPerHour,

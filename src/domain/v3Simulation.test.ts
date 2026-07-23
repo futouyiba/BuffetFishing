@@ -192,6 +192,15 @@ describe("V3 simulation loop", () => {
     ).toThrow(/仿真结果 grossPerHour 不是有限数值/);
   });
 
+  it.each([0, -1])("rejects actual consumption per hour of %d", (invalidConsumption) => {
+    const nonPositiveConsumption = cloneInput();
+    nonPositiveConsumption.profiles[0].fields.actualConsumptionPerHour.value = invalidConsumption;
+
+    expect(() =>
+      runV3Simulation({ profileId: "w5-low", durationMinutes: 1, seed: 0 }, nonPositiveConsumption)
+    ).toThrow(/实际消费\/小时必须大于 0/);
+  });
+
   it("keeps strategy distributions distinct and reports V3 target deltas", () => {
     const low = runV3Simulation({ profileId: "w5-low", durationMinutes: 240, seed: 7 });
     const high = runV3Simulation({ profileId: "w5-high", durationMinutes: 240, seed: 7 });
